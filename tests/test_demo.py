@@ -1,0 +1,82 @@
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from urllib.error import HTTPError, URLError
+from urllib.request import build_opener, HTTPCookieProcessor, Request
+import socket
+
+
+class DemoTest(unittest.TestCase):
+    def test_store_and_admin(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+            base = f'http://127.0.0.1:{port}'
+            with subprocess.Popen([sys.executable, 'server.py'], cwd=Path(__file__).resolve().parents[1], env={**os.environ, 'PORT':str(port),'TECHSHOP_MODE':'demo','TECHSHOP_PREVIEW_ORIGIN':'https://preview.example','TECHSHOP_DATA':f'{folder}/data.json'}, stderr=subprocess.DEVNULL) as process:
+                def client():
+                    opener = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
+                    def call(path, data=None):
+                        request = Request(base+'/api/'+path, data=json.dumps(data).encode() if data is not None else None, headers={'Content-Type':'application/json','Origin':base})
+                        try:
+                            with opener.open(request,timeout=3) as r:
+                                return r.status,json.load(r)
+                        except HTTPError as error:
+                            return error.code,json.load(error)
+                    return call
+                try:
+                    buyer, admin, anonymous = client(), client(), client()
+                    for _ in range(40):
+                        try:
+                            _, products = anonymous('products')
+                            break
+                        except URLError:
+                            time.sleep(.05)
+                    else:
+                        self.fail('Demo server did not start')
+                    self.assertEqual(len(products),10)
+                    p = products[0]
+                    lines = [{'id':p['id'],'sku':p['sku'],'qty':1}]
+                    self.assertEqual(anonymous('quote',{'lines':lines})[0],401)
+                    self.assertEqual(buyer('signup',{'username':'test-buyer','password':'testpass123'})[0],200)
+                    self.assertEqual(buyer('admin')[0],404)
+                    self.assertEqual(admin('login',{'username':'admin','password':'admin'})[0],200)
+                    preview_login = Request(base+'/api/login', data=b'{"username":"admin","password":"admin"}', headers={'Content-Type':'application/json','Origin':'https://preview.example'})
+                    with build_opener().open(preview_login, timeout=3) as response:
+                        header = response.headers['Set-Cookie']
+                        self.assertIn('HttpOnly; SameSite=None; Secure; Partitioned', header)
+                        cookie = header.split(';',1)[0]
+                    request = Request(base+'/api/admin', headers={'Cookie':cookie})
+                    with build_opener().open(request, timeout=3) as response:
+                        self.assertEqual(response.status,200)
+                    preview_login.add_header('Origin','https://unrelated.example')
+                    with self.assertRaises(HTTPError) as rejection:
+                        build_opener().open(preview_login,timeout=3)
+                    self.assertEqual(rejection.exception.code,403)
+                    rejection.exception.close()
+                    self.assertEqual(buyer('admin/product',{})[0],403)
+                    _, quote = buyer('quote',{'lines':lines})
+                    payload = {**quote,'lines':lines,'key':'test-order','recipient':'Test','phone':'03001234567','city':'Lahore','address':'Test street'}
+                    self.assertEqual(buyer('order',{**payload,'total':1})[0],409)
+                    status, order = buyer('order',payload)
+                    self.assertEqual(status,201)
+                    self.assertEqual(buyer('order',payload)[1]['id'],order['id'])
+                    self.assertEqual(anonymous('products')[1][0]['stock'],p['stock']-1)
+                    self.assertEqual(admin('admin/status',{'id':order['id'],'status':'Delivered'})[0],409)
+                    for state in ('Pending','Dispatched','Delivered'):
+                        self.assertEqual(admin('admin/status',{'id':order['id'],'status':state,'tracking':'DEMO-1'})[0],200)
+                    self.assertEqual(buyer('orders')[1][0]['status'],'Delivered')
+                    second = buyer('order',{**payload,'key':'test-cancellation'})[1]
+                    self.assertEqual(admin('admin/status',{'id':second['id'],'status':'Cancelled'})[0],200)
+                    self.assertEqual(anonymous('products')[1][0]['stock'],p['stock']-1)
+                    self.assertEqual(admin('admin/product',{**p,'active':False})[0],200)
+                    self.assertNotIn(p['id'],[x['id'] for x in anonymous('products')[1]])
+                finally:
+                    process.terminate()
+                    process.wait(timeout=5)

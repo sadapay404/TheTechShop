@@ -1,1 +1,42 @@
 # TheTechShop
+
+**By Mubashir, For Azan**
+
+A first-generation, demo-only tech storefront. Requires Python 3.10+ and a modern browser. No package installation, database, external storage, or payment provider is required.
+
+```sh
+TECHSHOP_MODE=demo python3 server.py
+```
+
+Open `http://localhost:8000`. Use `user / user` for the customer flow, `admin / admin` for store operations, or create a demo customer account. The storefront uses the selected Keycap logo.
+
+### Windows PowerShell
+
+From the repository folder, with Python 3.10+ installed:
+
+```powershell
+$env:TECHSHOP_MODE = 'demo'
+py -3 .\server.py
+```
+
+Open <http://localhost:8000> in your browser. If `py` is unavailable but `python` works, use `python .\server.py`. Press **Ctrl+C** to stop the server. The default bind address is loopback only.
+
+## Demo behavior
+
+- The 10 sample listings, dates, ratings, prices, and stock are illustrative, not verified product data. Product artwork defaults to category placeholders; the admin can set HTTPS gallery URLs. The homepage keyboard image is illustrative.
+- Checkout requires customer sign-in. It uses whole PKR, tax-inclusive prices, a flat Rs. 250 shipping assumption for Pakistan, and simulated cash on delivery. Nothing is charged or shipped; only use fake contact information.
+- Orders consume stock on placement. Cancellation restores it. Staff can review incoming orders, confirm them into pending, record dispatch and delivery, or handle failed delivery. Customers see the status history and any tracking reference.
+- Registered users, catalog changes, and orders are stored in an ignored local JSON file (`.demo-data.json`) after the first write. Set `TECHSHOP_DATA` to override the path. Sessions reset on restart. Bag and logo preferences live in the browser. Stop the server and remove the JSON file to reset the demo. Existing data files keep their saved catalog; resetting removes saved accounts, orders, and product changes as well.
+
+## Verification
+
+```sh
+python3 -m unittest discover -s tests -v
+node --check public/app.js
+```
+
+The integration test uses a temporary data file and checks role enforcement, signup, checkout price revalidation, duplicate-request handling, order transitions, inventory restoration, and product archiving.
+
+## Before a real launch
+
+Keep the role and order rules on the server. Replace the single-process file repository with transactional database persistence and versioned migrations; replace demo credentials and in-memory sessions with production identity and rate-limited authentication. Import verified listings, agree on shipping/tax/returns policies, add provider integrations as needed, and validate backup/restore and deployment rollback. Do not publish this demo as a live store.

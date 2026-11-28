@@ -28,6 +28,8 @@ Open <http://localhost:8000> in your browser. If `py` is unavailable but `python
 - Orders consume stock on placement. Cancellation restores it. Staff can review incoming orders, confirm them into pending, record dispatch and delivery, or handle failed delivery. Customers see the status history and any tracking reference.
 - Registered users, catalog changes, and orders are stored in an ignored local JSON file (`.demo-data.json`) after the first write. Set `TECHSHOP_DATA` to override the path. Sessions reset on restart. Bag and logo preferences live in the browser. Stop the server and remove the JSON file to reset the demo. Existing data files keep their saved catalog; resetting removes saved accounts, orders, and product changes as well.
 
+Demo checkout accepts stackable `WELCOME10` (10% off merchandise) and `TECH500` (Rs. 500 off merchandise), once per code per order. The amount never reduces shipping. Signed-in customers can leave or edit one review per product. The admin Users panel manages registered customer profiles, password resets, suspension, and deletion; it never includes password hashes or bootstrap accounts. Deleted usernames remain reserved to protect existing order ownership.
+
 ## Verification
 
 ```sh
@@ -50,7 +52,7 @@ The first request initializes the demo table and creates the 10 starter products
 
 Keep `thetechshop-demo` private. In Vercel, set `FILEBASE_ACCESS_KEY_ID` and `FILEBASE_SECRET_ACCESS_KEY` as Preview-only sensitive variables using the S3 credentials from Filebase. Set `FILEBASE_BUCKET` only if the bucket name differs from `thetechshop-demo`. Redeploy after adding credentials.
 
-Open `/admin` → **Products** → **Edit** → **Upload photo**, then save the product. Supported inputs are JPEG, PNG, and WebP up to 2 MiB. Files are resized and normalized before upload. Gallery paths are stored in PostgreSQL, and the protected preview serves images without making the bucket public. Removing a photo from a gallery does not delete it from Filebase; an upload abandoned before saving is also retained. This upload flow is hosted-only; local demos can still use HTTPS image URLs.
+Open `/admin` → **Products** → **Edit** → **Upload photo**, then save the product. Supported inputs are JPEG, PNG, and WebP up to 2 MiB. Files are resized and normalized before upload. Gallery paths are stored in PostgreSQL, and the protected preview serves images without making the bucket public. Removing a photo from a gallery does not delete it from Filebase; an upload abandoned before saving is also retained. For local uploads, install the optional dependencies with `python -m pip install -r requirements.txt`. The local server stores uploads in a `.media` folder alongside its JSON file instead of contacting Filebase. HTTPS image URLs work without those dependencies.
 
 ## Before a real launch
 

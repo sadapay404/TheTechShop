@@ -61,6 +61,16 @@ class DemoTest(unittest.TestCase):
                     self.assertEqual(rejection.exception.code,403)
                     rejection.exception.close()
                     self.assertEqual(buyer('admin/product',{})[0],403)
+                    self.assertEqual(anonymous('review',{'id':p['id'],'rating':5,'body':'Nice'})[0],401)
+                    self.assertEqual(buyer('review',{'id':p['id'],'rating':5,'body':'Nice'})[0],201)
+                    self.assertEqual(buyer('review',{'id':p['id'],'rating':4,'body':'Updated'})[0],201)
+                    reviewed = anonymous('products')[1][0]
+                    self.assertEqual(reviewed['rating'],4)
+                    self.assertEqual([r['body'] for r in reviewed['reviews']],['Updated'])
+                    self.assertEqual(buyer('quote',{'lines':lines,'coupons':['WELCOME10','welcome10']})[0],400)
+                    _, discounted = buyer('quote',{'lines':lines,'coupons':['welcome10','TECH500']})
+                    self.assertEqual(discounted['discount'],p['price']//10 + 500)
+                    self.assertEqual(discounted['total'],p['price']-discounted['discount']+250)
                     _, quote = buyer('quote',{'lines':lines})
                     payload = {**quote,'lines':lines,'key':'test-order','recipient':'Test','phone':'03001234567','city':'Lahore','address':'Test street'}
                     self.assertEqual(buyer('order',{**payload,'total':1})[0],409)
@@ -81,9 +91,28 @@ class DemoTest(unittest.TestCase):
                     reference = 'https://example.com/specifications'
                     gallery = ['https://example.com/photo.jpg']
                     self.assertEqual(admin('admin/product',{**p,'link':'http://example.com'})[0],400)
-                    self.assertEqual(admin('admin/product',{**p,'link':reference,'images':gallery})[0],200)
+                    self.assertEqual(admin('admin/product',{**p,'link':reference,'images':gallery,'description':'Demo description','compatibility':'PC and laptop','box':'Keyboard'})[0],200)
                     saved = anonymous('products')[1][0]
                     self.assertEqual((saved['link'],saved['images']),(reference,gallery))
+                    self.assertEqual(saved['description'],'Demo description')
+                    self.assertEqual(saved['compatibility'],'PC and laptop')
+                    self.assertEqual(saved['box'],'Keyboard')
+                    self.assertEqual(len(saved['reviews']),1)
+                    listed_user = admin('admin')[1]['users'][0]
+                    self.assertEqual(listed_user['username'],'test-buyer')
+                    self.assertFalse({'digest','salt','password'} & listed_user.keys())
+                    self.assertEqual(buyer('admin/user',{'username':'test-buyer','action':'suspend'})[0],403)
+                    self.assertEqual(admin('admin/user',{'username':'test-buyer','action':'suspend'})[0],200)
+                    self.assertIsNone(buyer('me')[1])
+                    self.assertEqual(buyer('login',{'username':'test-buyer','password':'testpass123'})[0],401)
+                    self.assertEqual(admin('admin/user',{'username':'test-buyer','action':'restore'})[0],200)
+                    self.assertEqual(admin('admin/user',{'username':'test-buyer','action':'edit','display_name':'Test Name','email':'test@example.com','password':'newpass123'})[0],200)
+                    self.assertEqual(buyer('login',{'username':'test-buyer','password':'testpass123'})[0],401)
+                    self.assertEqual(buyer('login',{'username':'test-buyer','password':'newpass123'})[0],200)
+                    self.assertEqual(buyer('me')[1]['display_name'],'Test Name')
+                    self.assertEqual(admin('admin/user',{'username':'test-buyer','action':'delete'})[0],200)
+                    self.assertIsNone(buyer('me')[1])
+                    self.assertEqual(buyer('signup',{'username':'test-buyer','password':'testpass123'})[0],409)
                     persisted = json.loads(Path(folder, 'data.json').read_text())['products'][p['id']]
                     self.assertEqual((persisted['link'],persisted['images']),(reference,gallery))
                     self.assertEqual(admin('admin/product',{**p,'active':False})[0],200)

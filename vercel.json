@@ -67,6 +67,14 @@
     {
       "source": "/media/:id",
       "destination": "/api/index?media_id=:id"
+    },
+    {
+      "source": "/api/review",
+      "destination": "/api/index?techshop_route=review"
+    },
+    {
+      "source": "/api/admin/user",
+      "destination": "/api/index?techshop_route=admin/user"
     }
   ]
 }

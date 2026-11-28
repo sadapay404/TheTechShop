@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 STATES = {'Incoming': ['Pending', 'Cancelled'], 'Pending': ['Dispatched', 'Cancelled'], 'Dispatched': ['Delivered', 'Delivery failed'], 'Delivery failed': ['Dispatched', 'Cancelled'], 'Delivered': [], 'Cancelled': []}
 PREVIEW_ORIGIN = os.environ.get('TECHSHOP_PREVIEW_ORIGIN', '')
+COUPONS = {'WELCOME10': ('percent', 10), 'TECH500': ('fixed', 500)}
 CATEGORIES = ['Keyboards', 'Monitors', 'Controllers', 'Mice', 'Webcams', 'Audio', 'Accessories']
 SEED = [
 ('Cosmic Byte 75% Mechanical Keyboard','Keyboards',11900,'75% layout | Mechanical switches'),('240Hz Gaming Monitor','Monitors',68900,'240 Hz | Full HD'),('DualSense Wireless Controller','Controllers',21900,'Wireless | PS5'),('Razer DeathAdder Essential','Mice',6990,'Wired USB | Optical sensor'),('1080p USB Webcam','Webcams',6500,'1080p | USB'),('Compact 65% Keyboard','Keyboards',9700,'65% layout | USB'),('Full-size Gaming Keyboard','Keyboards',8400,'Full size | USB'),('Tenkeyless Mechanical Keyboard','Keyboards',12500,'TKL layout | Mechanical switches'),('27-inch QHD Monitor','Monitors',82500,'27 inches | 2560 × 1440'),('24-inch IPS Monitor','Monitors',32500,'24 inches | IPS')]
@@ -64,7 +65,7 @@ class Auth:
         if username == 'user' and hmac.compare_digest(password.encode(), b'user'):
             return 'customer'
         record = self.repo.state['users'].get(username)
-        if record and hmac.compare_digest(record['digest'], self.digest(password, record['salt'])):
+        if record and not (record.get('suspended') or record.get('deleted')) and hmac.compare_digest(record['digest'], self.digest(password, record['salt'])):
             return 'customer'
         raise Problem('Incorrect username or password.', 401)
 
@@ -97,6 +98,11 @@ class Auth:
         with self.lock:
             entry = self.sessions.get(token)
             return entry[0] if entry and entry[1] > time.time() else None
+
+    def revoke_customer(self, name):
+        if not self.persistent:
+            with self.lock:
+                self.sessions = {k:v for k,v in self.sessions.items() if v[0]['name'] != name}
 
     def revoke(self, token):
         if not token:
@@ -148,11 +154,81 @@ def order_items(state, lines):
     return items
 
 
-def quote(state, lines):
+def quote(state, lines, codes=None):
     items = order_items(state, lines)
-    subtotal = sum(i['qty']*i['price'] for i in items)
+    subtotal = sum(i['qty'] * i['price'] for i in items)
+    if codes is None:
+        codes = []
+    if not isinstance(codes, list) or len(codes) > len(COUPONS) or any(not isinstance(c, str) for c in codes):
+        raise Problem('Check the coupon codes.', 400)
+    codes = sorted(c.strip().upper() for c in codes)
+    if len(set(codes)) != len(codes):
+        raise Problem('Each coupon can only be applied once.', 400)
+    if any(c not in COUPONS for c in codes):
+        raise Problem('One or more coupon codes are invalid.', 400)
+    discount = min(subtotal, sum(subtotal * val // 100 if kind == 'percent' else val for kind, val in (COUPONS[c] for c in codes)))
     shipping = 250
-    return dict(items=items, subtotal=subtotal, shipping=shipping, total=subtotal+shipping)
+    return dict(items=items, subtotal=subtotal, shipping=shipping, total=subtotal-discount+shipping, coupons=codes, discount=discount)
+
+
+def profile(data):
+    email = text(data, 'email', 254, False)
+    if email and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', email):
+        raise Problem('Enter a valid email address.', 400)
+    return dict(display_name=text(data, 'display_name', 100, False), email=email)
+
+
+def user_details(state):
+    counts = {}
+    for order in state['orders'].values():
+        name = order['customer']
+        counts[name] = counts.get(name, 0) + 1
+    return [dict(username=name, display_name=u.get('display_name', ''), email=u.get('email', ''),
+                 created=u.get('created', ''), suspended=bool(u.get('suspended')), order_count=counts.get(name, 0))
+            for name, u in state['users'].items() if not u.get('deleted')]
+
+
+def manage_user(state, data):
+    name = text(data, 'username', 40)
+    action = text(data, 'action', 20)
+    record = state['users'].get(name)
+    if not record or record.get('deleted'):
+        raise Problem('Account not found.', 404)
+    if action == 'delete':
+        state['users'][name] = {'deleted': True}
+    elif action in ('suspend', 'restore'):
+        record['suspended'] = action == 'suspend'
+    elif action == 'edit':
+        record.update(profile(data))
+        password = data.get('password', '')
+        if password:
+            if not isinstance(password, str) or not 8 <= len(password.strip()) <= 128:
+                raise Problem('New passwords must contain 8–128 characters.', 400)
+            salt = secrets.token_hex(16)
+            record.update(salt=salt, digest=Auth.digest(password.strip(), salt))
+    else:
+        raise Problem('Unknown account action.', 400)
+    if action in ('delete', 'suspend') or (action == 'edit' and data.get('password')):
+        sessions = state.get('sessions', {})
+        state['sessions'] = {k:v for k,v in sessions.items() if v[0]['name'] != name}
+    return {'username': name}
+
+
+def write_review(state, user, data):
+    pid = text(data, 'id', 40)
+    product = state['products'].get(pid)
+    if not product or not product['active']:
+        raise Problem('Product is not available.', 404)
+    reviews = product.setdefault('reviews', [])
+    previous = next((r for r in reviews if r['author'] == user['name']), None)
+    record = dict(author=user['name'], rating=integer(data, 'rating', 1, 5), body=text(data, 'body', 500), created=now())
+    if previous is not None:
+        previous.update(record)
+    else:
+        reviews.append(record)
+    product['rating'] = round(sum(r['rating'] for r in reviews)/len(reviews), 1)
+    return record
+
 
 class Handler(SimpleHTTPRequestHandler):
     hosted = False
@@ -177,6 +253,18 @@ class Handler(SimpleHTTPRequestHandler):
             path = urlsplit(self.path).path
             if path in ('/admin', '/admin/'):
                 self.path = '/admin.html'
+            elif re.fullmatch(r'/media/[0-9a-f]{32}\.webp', path):
+                image = self.repo.path.with_suffix('.media') / path.rsplit('/', 1)[-1]
+                if not image.is_file():
+                    return self.send_error(404, 'Image not found')
+                body = image.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/webp')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                self.wfile.write(body)
+                return
             elif re.fullmatch(r'/products/[a-f0-9]+', path):
                 pid = path.rsplit('/', 1)[-1]
                 if not self.repo.state['products'].get(pid, {}).get('active'):
@@ -199,18 +287,21 @@ class Handler(SimpleHTTPRequestHandler):
                 if path == '/api/products':
                     return self.send_json([p for p in self.repo.state['products'].values() if p['active']])
                 if path == '/api/me':
+                    if user and user['role'] == 'customer':
+                        record = self.repo.state['users'].get(user['name'], {})
+                        user = dict(user, display_name=record.get('display_name',''), email=record.get('email',''))
                     return self.send_json(user)
                 if path == '/api/orders' and user:
                     return self.send_json([o for o in reversed(list(self.repo.state['orders'].values())) if o['customer']==user['name']])
                 if path == '/api/admin' and user and user['role']=='admin':
                     snapshot = self.repo.state
-                    return self.send_json(dict(orders=list(reversed(snapshot['orders'].values())),products=list(snapshot['products'].values()),states=STATES))
+                    return self.send_json(dict(orders=list(reversed(snapshot['orders'].values())),products=list(snapshot['products'].values()),states=STATES, users=user_details(snapshot)))
                 raise Problem('Not found or not authorized.',404)
             origin = self.headers.get('Origin')
             if origin and origin != PREVIEW_ORIGIN and urlsplit(origin).netloc != self.headers.get('Host'):
                 raise Problem('Request origin not allowed.',403)
             length = int(self.headers.get('Content-Length','0'))
-            if not 0 < length <= (2_800_000 if path == '/api/admin/upload' and self.hosted else 64000) or self.headers.get_content_type() != 'application/json':
+            if not 0 < length <= (2_800_000 if path == '/api/admin/upload' else 64000) or self.headers.get_content_type() != 'application/json':
                 raise Problem('Expected a JSON request.',400)
             if path == '/api/admin/upload' and (not user or user['role'] != 'admin'):
                 raise Problem('Admin access required.',403)
@@ -235,7 +326,7 @@ class Handler(SimpleHTTPRequestHandler):
                     def create(s):
                         if name in ('admin','user') or name in s['users']:
                             raise Problem('Username is already taken.',409)
-                        s['users'][name] = dict(salt=salt,digest=digest)
+                        s['users'][name] = dict(salt=salt,digest=digest,created=now(),**profile(data))
                     self.repo.transaction(create)
                     role = 'customer'
                 else:
@@ -247,10 +338,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({},cookie='')
             if not user:
                 raise Problem('Sign in to continue.',401)
+            if path == '/api/review' and user['role']=='customer':
+                return self.send_json(self.repo.transaction(lambda s: write_review(s,user,data)),201)
             if path in ('/api/quote','/api/order') and user['role']=='customer':
                 lines = data.get('lines')
                 if path.endswith('quote'):
-                    return self.send_json(quote(self.repo.state,lines))
+                    return self.send_json(quote(self.repo.state,lines,data.get('coupons')))
                 address = {k:text(data,k,n) for k,n in [('recipient',100),('phone',25),('city',80),('address',250)]}
                 if not re.fullmatch(r'\+?[0-9 ()-]{7,25}',address['phone']) or len(re.sub(r'\D','',address['phone']))<7:
                     raise Problem('Enter a valid phone number.',400)
@@ -259,7 +352,7 @@ class Handler(SimpleHTTPRequestHandler):
                     for o in s['orders'].values():
                         if o['customer']==user['name'] and o['key']==key:
                             return o
-                    q = quote(s,lines)
+                    q = quote(s,lines,data.get('coupons'))
                     if q['total'] != data.get('total') or q['items'] != data.get('items'):
                         raise Problem('Bag prices or details changed. Review the updated quote.',409)
                     for i in q['items']:
@@ -273,6 +366,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(self.repo.transaction(place),201)
             if user['role']!='admin':
                 raise Problem('Admin access required.',403)
+            if path == '/api/admin/user':
+                result = self.repo.transaction(lambda s: manage_user(s, data))
+                if data['action'] in ('delete', 'suspend') or (data['action'] == 'edit' and data.get('password')):
+                    self.auth.revoke_customer(result['username'])
+                return self.send_json(result)
             if path == '/api/admin/status':
                 oid, status = text(data,'id',40), text(data,'status',40)
                 tracking = text(data,'tracking',100,False)
@@ -292,10 +390,21 @@ class Handler(SimpleHTTPRequestHandler):
                     return o
                 return self.send_json(self.repo.transaction(transition))
             if path == '/api/admin/upload':
-                if not self.hosted:
-                    raise Problem('File uploads are available on the hosted preview. Use an HTTPS image URL locally.', 503)
-                from media_store import upload
-                return self.send_json({'url': upload(data.get('image'))},201)
+                if self.hosted:
+                    from media_store import upload
+                    url = upload(data.get('image'))
+                else:
+                    try:
+                        from media_store import normalize
+                    except ImportError:
+                        raise Problem('Install requirements.txt to enable local image uploads.', 503) from None
+                    body = normalize(data.get('image'))
+                    folder = self.repo.path.with_suffix('.media')
+                    folder.mkdir(parents=True, exist_ok=True)
+                    name = secrets.token_hex(16) + '.webp'
+                    (folder / name).write_bytes(body)
+                    url = '/media/' + name
+                return self.send_json({'url': url},201)
             if path == '/api/admin/product':
                 return self.send_json(self.repo.transaction(lambda s: save_product(s,data)))
             raise Problem('Not found.',404)
@@ -325,6 +434,7 @@ def save_product(s,d):
     if link and (urlsplit(link).scheme != 'https' or not urlsplit(link).hostname):
         raise Problem('Use an HTTPS product reference URL.', 400)
     p['link'] = link
+    p.update(description=text(d,'description',3000,False), compatibility=text(d,'compatibility',500,False), box=text(d,'box',1000,False), reviews=old.get('reviews',[]) if old else [])
     images = d.get('images',[])
     if not isinstance(images,list) or len(images)>8 or any(not isinstance(i,str) or len(i)>500 or not (re.fullmatch(r'/media/[0-9a-f]{32}\.webp', i) or (urlsplit(i).scheme=='https' and urlsplit(i).hostname)) for i in images):
         raise Problem('Use up to eight uploaded images or HTTPS image URLs.',400)

@@ -2,3 +2,4 @@
 __pycache__/
 .demo-data.json
 .demo-data.tmp
+*.media/

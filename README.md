@@ -8,7 +8,7 @@ A first-generation, demo-only tech storefront. Requires Python 3.10+ and a moder
 TECHSHOP_MODE=demo python3 server.py
 ```
 
-Open `http://localhost:8000`. Use `user / user` for the customer flow, `admin / admin` for store operations, or create a demo customer account. The storefront uses the selected Keycap logo.
+Open `http://localhost:8000`. Use `user / user` for the customer flow, `admin / admin` for store operations, or create a demo customer account. The storefront uses the selected Keycap logo. Open `/admin` for the dedicated dashboard. Each listed product has a permanent `/products/<id>` URL; admins can save an optional HTTPS reference URL and gallery URLs in the product editor.
 
 ### Windows PowerShell
 
@@ -36,6 +36,10 @@ node --check public/app.js
 ```
 
 The integration test uses a temporary data file and checks role enforcement, signup, checkout price revalidation, duplicate-request handling, order transitions, inventory restoration, and product archiving.
+
+## Hosted demo
+
+The local HTTP server and file repository are not a Vercel deployment target. An interactive hosted demo requires durable shared storage for catalog changes and orders, hosted session handling, and restricted access. Do not publish a mutable dashboard protected only by the demo credentials.
 
 ## Before a real launch
 

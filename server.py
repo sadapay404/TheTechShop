@@ -141,10 +141,17 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith('/api/'):
             self.api('GET')
         else:
-            if urlsplit(self.path).path not in ('/','/index.html','/style.css','/app.js','/hero.jpg'):
-                self.send_error(404)
-            else:
-                super().do_GET()
+            path = urlsplit(self.path).path
+            if path in ('/admin', '/admin/'):
+                self.path = '/admin.html'
+            elif re.fullmatch(r'/products/[a-f0-9]+', path):
+                pid = path.rsplit('/', 1)[-1]
+                if not repo.state['products'].get(pid, {}).get('active'):
+                    return self.send_error(404, 'Product not found')
+                self.path = '/index.html'
+            elif path not in ('/','/index.html','/style.css','/app.js','/hero.jpg'):
+                return self.send_error(404)
+            super().do_GET()
 
     def do_POST(self):
         self.api('POST')
@@ -267,6 +274,10 @@ def save_product(s,d):
         raise Problem('Choose a category.',400)
     date.fromisoformat(p['launch'])
     p.update(id=pid,price=integer(d,'price',1,100000000),stock=integer(d,'stock',0,100000),rating=old['rating'] if old else 0,active=d.get('active') is True)
+    link = text(d, 'link', 500, False)
+    if link and (urlsplit(link).scheme != 'https' or not urlsplit(link).hostname):
+        raise Problem('Use an HTTPS product reference URL.', 400)
+    p['link'] = link
     images = d.get('images',[])
     if not isinstance(images,list) or len(images)>8 or any(not isinstance(i,str) or len(i)>500 or urlsplit(i).scheme!='https' or not urlsplit(i).hostname for i in images):
         raise Problem('Use up to eight HTTPS image URLs.',400)

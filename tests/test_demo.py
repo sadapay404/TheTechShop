@@ -75,8 +75,23 @@ class DemoTest(unittest.TestCase):
                     second = buyer('order',{**payload,'key':'test-cancellation'})[1]
                     self.assertEqual(admin('admin/status',{'id':second['id'],'status':'Cancelled'})[0],200)
                     self.assertEqual(anonymous('products')[1][0]['stock'],p['stock']-1)
+                    for route, marker in (('/admin', b'id="admin-page"'), (f'/products/{p["id"]}', b'id="catalog"')):
+                        with build_opener().open(base+route, timeout=3) as response:
+                            self.assertIn(marker, response.read())
+                    reference = 'https://example.com/specifications'
+                    gallery = ['https://example.com/photo.jpg']
+                    self.assertEqual(admin('admin/product',{**p,'link':'http://example.com'})[0],400)
+                    self.assertEqual(admin('admin/product',{**p,'link':reference,'images':gallery})[0],200)
+                    saved = anonymous('products')[1][0]
+                    self.assertEqual((saved['link'],saved['images']),(reference,gallery))
+                    persisted = json.loads(Path(folder, 'data.json').read_text())['products'][p['id']]
+                    self.assertEqual((persisted['link'],persisted['images']),(reference,gallery))
                     self.assertEqual(admin('admin/product',{**p,'active':False})[0],200)
                     self.assertNotIn(p['id'],[x['id'] for x in anonymous('products')[1]])
+                    with self.assertRaises(HTTPError) as archived:
+                        build_opener().open(base+f'/products/{p["id"]}', timeout=3)
+                    self.assertEqual(archived.exception.code,404)
+                    archived.exception.close()
                 finally:
                     process.terminate()
                     process.wait(timeout=5)

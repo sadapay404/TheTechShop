@@ -4,7 +4,7 @@ from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit
 
 from hosted_store import PostgresRepository
-from server import Auth, Handler, ROOT
+from server import Auth, Handler, Problem, ROOT
 
 
 @lru_cache(maxsize=1)
@@ -29,6 +29,20 @@ class handler(Handler):
             # Do not reveal provider details or credentials in responses or logs.
             return self.send_json({'error': 'Hosted demo storage or configuration is unavailable.'}, 503)
         query = parse_qs(urlsplit(self.path).query)
+        if method == 'GET' and 'media_id' in query:
+            from media_store import read
+            try:
+                body = read(query['media_id'][0])
+            except Problem as error:
+                return self.send_json({'error': error.args[0]}, error.args[1])
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/webp')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cache-Control', 'private, max-age=3600')
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if method == 'GET' and 'product_id' in query:
             pid = query['product_id'][0]
             try:

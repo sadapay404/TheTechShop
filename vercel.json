@@ -59,6 +59,14 @@
     {
       "source": "/api/admin/product",
       "destination": "/api/index?techshop_route=admin/product"
+    },
+    {
+      "source": "/api/admin/upload",
+      "destination": "/api/index?techshop_route=admin/upload"
+    },
+    {
+      "source": "/media/:id",
+      "destination": "/api/index?media_id=:id"
     }
   ]
 }

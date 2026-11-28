@@ -210,8 +210,10 @@ class Handler(SimpleHTTPRequestHandler):
             if origin and origin != PREVIEW_ORIGIN and urlsplit(origin).netloc != self.headers.get('Host'):
                 raise Problem('Request origin not allowed.',403)
             length = int(self.headers.get('Content-Length','0'))
-            if not 0 < length <= 64000 or self.headers.get_content_type() != 'application/json':
+            if not 0 < length <= (2_800_000 if path == '/api/admin/upload' and self.hosted else 64000) or self.headers.get_content_type() != 'application/json':
                 raise Problem('Expected a JSON request.',400)
+            if path == '/api/admin/upload' and (not user or user['role'] != 'admin'):
+                raise Problem('Admin access required.',403)
             data = json.loads(self.rfile.read(length))
             if not isinstance(data,dict):
                 raise Problem('Invalid request.',400)
@@ -282,6 +284,11 @@ class Handler(SimpleHTTPRequestHandler):
                     o['events'].append(dict(status=status,at=now()))
                     return o
                 return self.send_json(self.repo.transaction(transition))
+            if path == '/api/admin/upload':
+                if not self.hosted:
+                    raise Problem('File uploads are available on the hosted preview. Use an HTTPS image URL locally.', 503)
+                from media_store import upload
+                return self.send_json({'url': upload(data.get('image'))},201)
             if path == '/api/admin/product':
                 return self.send_json(self.repo.transaction(lambda s: save_product(s,data)))
             raise Problem('Not found.',404)
@@ -312,8 +319,8 @@ def save_product(s,d):
         raise Problem('Use an HTTPS product reference URL.', 400)
     p['link'] = link
     images = d.get('images',[])
-    if not isinstance(images,list) or len(images)>8 or any(not isinstance(i,str) or len(i)>500 or urlsplit(i).scheme!='https' or not urlsplit(i).hostname for i in images):
-        raise Problem('Use up to eight HTTPS image URLs.',400)
+    if not isinstance(images,list) or len(images)>8 or any(not isinstance(i,str) or len(i)>500 or not (re.fullmatch(r'/media/[0-9a-f]{32}\.webp', i) or (urlsplit(i).scheme=='https' and urlsplit(i).hostname)) for i in images):
+        raise Problem('Use up to eight uploaded images or HTTPS image URLs.',400)
     choices = d.get('choices',[])
     if not isinstance(choices,list) or len(choices)>20 or any(not isinstance(v,dict) for v in choices):
         raise Problem('Invalid variants.',400)

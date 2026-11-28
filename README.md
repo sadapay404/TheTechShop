@@ -46,6 +46,12 @@ The Vercel build serves the storefront and admin UI as static files and uses a P
 
 The first request initializes the demo table and creates the 10 starter products if the database is empty. It does not copy local JSON data. Updates and sessions persist across function instances and redeployments. The repository locks the demo state row for mutations, making this suitable for a small protected demo, not a production-scale store. The hosted backend refuses to run in the production environment.
 
+### Filebase product photos
+
+Keep `thetechshop-demo` private. In Vercel, set `FILEBASE_ACCESS_KEY_ID` and `FILEBASE_SECRET_ACCESS_KEY` as Preview-only sensitive variables using the S3 credentials from Filebase. Set `FILEBASE_BUCKET` only if the bucket name differs from `thetechshop-demo`. Redeploy after adding credentials.
+
+Open `/admin` → **Products** → **Edit** → **Upload photo**, then save the product. Supported inputs are JPEG, PNG, and WebP up to 2 MiB. Files are resized and normalized before upload. Gallery paths are stored in PostgreSQL, and the protected preview serves images without making the bucket public. Removing a photo from a gallery does not delete it from Filebase; an upload abandoned before saving is also retained. This upload flow is hosted-only; local demos can still use HTTPS image URLs.
+
 ## Before a real launch
 
 Keep the role and order rules on the server. Replace the single-process file repository with transactional database persistence and versioned migrations; replace demo credentials and in-memory sessions with production identity and rate-limited authentication. Import verified listings, agree on shipping/tax/returns policies, add provider integrations as needed, and validate backup/restore and deployment rollback. Do not publish this demo as a live store.

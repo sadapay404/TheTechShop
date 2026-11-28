@@ -45,8 +45,6 @@ def services():
     except (ValueError, psycopg.Error):
         raise SetupError('DATABASE_URL_INVALID', 'DATABASE_URL must be the full PostgreSQL connection URL from Layerbase.') from None
     password = os.environ.get('DEMO_ADMIN_PASSWORD', '')
-    if not 16 <= len(password) <= 128 or password != password.strip():
-        raise SetupError('ADMIN_PASSWORD_INVALID', 'DEMO_ADMIN_PASSWORD must be set for Preview and contain 16–128 characters without surrounding whitespace. Redeploy after saving.')
     try:
         repository = PostgresRepository(url)
     except psycopg.Error as error:

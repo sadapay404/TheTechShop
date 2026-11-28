@@ -59,7 +59,7 @@ class Auth:
         return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
 
     def login(self, username, password):
-        if username == 'admin' and hmac.compare_digest(password.encode(), self.admin_password.encode()):
+        if username == 'admin' and self.admin_password and hmac.compare_digest(password.encode(), self.admin_password.encode()):
             return 'admin'
         if username == 'user' and hmac.compare_digest(password.encode(), b'user'):
             return 'customer'
@@ -219,7 +219,14 @@ class Handler(SimpleHTTPRequestHandler):
                 raise Problem('Invalid request.',400)
             if path in ('/api/login','/api/signup'):
                 name = text(data,'username',40).lower()
-                password = text(data,'password',128)
+                if path == '/api/login' and name == 'admin':
+                    if self.hosted and not self.auth.admin_password:
+                        raise Problem('Admin sign-in is not configured. Set DEMO_ADMIN_PASSWORD for Preview and redeploy.', 503)
+                    password = data.get('password')
+                    if not isinstance(password, str) or not password:
+                        raise Problem('Enter your admin password.', 400)
+                else:
+                    password = text(data,'password',128)
                 if path.endswith('signup'):
                     if not re.fullmatch(r'[a-z0-9_.-]{3,40}',name) or len(password)<8:
                         raise Problem('Use a 3–40 character username and a password of at least 8 characters.',400)

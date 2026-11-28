@@ -20,3 +20,11 @@ class PersistentAuthTest(TestCase):
             self.assertEqual(another_instance.lookup(token), identity)
             another_instance.revoke(token)
             self.assertIsNone(Auth(Repository(path), persistent=True).lookup(token))
+
+    def test_short_exact_admin_password_and_unset_password(self):
+        with TemporaryDirectory() as directory:
+            repo = Repository(Path(directory) / 'store.json')
+            self.assertEqual(Auth(repo, admin_password=' x ').login('admin', ' x '), 'admin')
+            self.assertEqual(Auth(repo, admin_password='x').login('admin', 'x'), 'admin')
+            with self.assertRaises(Problem):
+                Auth(repo, admin_password='').login('admin', '')

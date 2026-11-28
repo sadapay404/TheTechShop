@@ -42,7 +42,7 @@ The integration test uses a temporary data file and checks role enforcement, sig
 The Vercel build serves the storefront and admin UI as static files and uses a Python function backed by PostgreSQL. Configure a **protected Preview** (Vercel Authentication) with these Preview environment variables:
 
 - `DATABASE_URL`: the provider's pooled PostgreSQL URL with TLS enabled. Use a dedicated demo database and a database role allowed to create tables in its default schema.
-- `DEMO_ADMIN_PASSWORD`: a new randomly generated password, 16–128 characters, with no leading or trailing whitespace. The hosted `admin` user does not accept the local `admin` password.
+- `DEMO_ADMIN_PASSWORD`: the password for the hosted `admin` account, matched exactly with no application-specific length requirement. Use a strong password for shared previews. If unset or empty, admin login is disabled; the storefront still works.
 
 The first request initializes the demo table and creates the 10 starter products if the database is empty. It does not copy local JSON data. Updates and sessions persist across function instances and redeployments. The repository locks the demo state row for mutations, making this suitable for a small protected demo, not a production-scale store. The hosted backend refuses to run in the production environment.
 

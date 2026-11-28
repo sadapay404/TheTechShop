@@ -25,6 +25,10 @@ def database_diagnostic(error):
         return 'DB_NAME', 'PostgreSQL could not find the database. Copy a fresh connection URL from Layerbase.'
     if state in ('28000', '28P01') or any(term in detail for term in ('authentication failed', 'password failed', 'wrong password', 'password supplied', 'no pg_hba.conf entry', 'tenant or user not found', 'invalid credentials')):
         return 'DB_AUTH', 'Layerbase rejected the connection. Check the pooled URL and database role, then redeploy.'
+    if any(term in detail for term in ('certificate verify failed', 'certificate verification failed', 'does not match host name', 'root certificate file', 'self-signed certificate')):
+        return 'DB_TLS_CERT', 'PostgreSQL could not verify the certificate. Use the original Layerbase hostname and TLS settings.'
+    if any(term in detail for term in ('server closed the connection unexpectedly', 'closed unexpectedly', 'connection reset', 'unexpected eof', 'timeout expired', 'connection refused')):
+        return 'DB_CONNECTION_DROPPED', 'Layerbase closed or did not answer the connection. Check that the database is available and use its pooled URL.'
     if any(term in detail for term in ('ssl', 'certificate', 'tls')):
         return 'DB_TLS', 'The PostgreSQL TLS connection failed. Use the Layerbase URL with its original TLS settings.'
     if isinstance(error, psycopg.OperationalError):

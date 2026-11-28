@@ -1,5 +1,6 @@
 """Transactional PostgreSQL repository for the protected demo."""
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
 
 from server import seed
@@ -8,6 +9,9 @@ from server import seed
 class PostgresRepository:
     def __init__(self, url):
         self.url = url
+        self.sslmode = conninfo_to_dict(url).get('sslmode', 'require')
+        if self.sslmode not in ('require', 'verify-ca', 'verify-full'):
+            self.sslmode = 'require'
         with self.connect() as conn:
             # Serialize bootstrap across cold function instances.
             conn.execute('SELECT pg_advisory_xact_lock(641929803)')
@@ -18,7 +22,7 @@ class PostgresRepository:
 
     def connect(self):
         # A provider-supplied pooler can route each transaction to a different backend.
-        return psycopg.connect(self.url, connect_timeout=15, prepare_threshold=None)
+        return psycopg.connect(self.url, sslmode=self.sslmode, connect_timeout=15, prepare_threshold=None)
 
     @property
     def state(self):

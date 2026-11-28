@@ -24,7 +24,7 @@ Open <http://localhost:8000> in your browser. If `py` is unavailable but `python
 ## Demo behavior
 
 - The 10 sample listings, dates, ratings, prices, and stock are illustrative, not verified product data. Product artwork defaults to category placeholders; the admin can set HTTPS gallery URLs. The homepage keyboard image is illustrative.
-- Checkout requires customer sign-in. It uses whole PKR, tax-inclusive prices, a flat Rs. 250 demo delivery fee for Pakistan, and demo-only Upfront, EMI, or COD. COD adds a separate Rs. 250 security fee. Upfront and EMI allow JazzCash, Easypaisa, HBL, or card as demo selections; the site never collects payment details or quotes installment terms. Nothing is charged or shipped; only use fake contact information.
+- Checkout requires customer sign-in. It uses whole PKR, tax-inclusive prices, a flat Rs. 250 demo delivery fee for Pakistan, and demo-only Upfront, EMI, or COD. COD adds a separate Rs. 250 security fee. Upfront and EMI allow JazzCash, Easypaisa, HBL, or card as demo selections; the card fields display fixed examples and the bank and wallet Pay buttons lead to a payment-unavailable page, without creating an order. EMI estimates use illustrative annual flat rates of 18%, 18%, 20%, 22%, and 24% for 3, 6, 12, 24, and 36 months respectively. The site never collects payment details or quotes real provider terms. Nothing is charged or shipped; only use fake contact information.
 - Orders consume stock on placement. Cancellation restores it. Staff can review incoming orders, confirm them into pending, record dispatch and delivery, or handle failed delivery. Customers see the status history and any tracking reference.
 - Registered users, catalog changes, and orders are stored in an ignored local JSON file (`.demo-data.json`) after the first write. Set `TECHSHOP_DATA` to override the path. Sessions reset on restart. Bag and logo preferences live in the browser. Stop the server and remove the JSON file to reset the demo. Existing data files keep their saved catalog; resetting removes saved accounts, orders, and product changes as well.
 
@@ -60,7 +60,7 @@ Keep the role and order rules on the server. Replace the single-process file rep
 
 ### Payment marks
 
-Checkout uses payment brand marks for identification only: [JazzCash via dLocal](https://www.dlocal.com/payment-method/jazzcash-payment/), [Easypaisa via Seeklogo](https://seeklogo.com/vector-logo/343017/easypaisa), and [HBL via HBL](https://www.hbl.com/about-us/our-brand). The card symbol is generic. The marks do not imply a live merchant integration.
+Checkout uses payment brand marks for identification only: [JazzCash via VectorSeek](https://vectorseek.com/vector_logo/jazzcash-2025-logo-png-vector/), [Easypaisa via Wikimedia](https://en.wikipedia.org/wiki/File:Easypaisa_Digital_Bank_logo.png), and [HBL via Crystal PNG](https://crystalpng.com/product/hbl-logo/). The card symbol is generic. The marks do not imply a live merchant integration.
 
 ### Demo catalog photography
 

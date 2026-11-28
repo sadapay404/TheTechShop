@@ -194,7 +194,10 @@ def payment_choice(mode, channel):
     return PAYMENT_MODES[mode] + (f' · {PAYMENT_CHANNELS[channel]}' if channel else '')
 
 
-def quote(state, lines, codes=None, mode='cod', channel=''):
+EMI_RATES = {3: 18, 6: 18, 12: 20, 24: 22, 36: 24}
+
+
+def quote(state, lines, codes=None, mode='cod', channel='', months=None):
     payment = payment_choice(mode, channel)
     items = order_items(state, lines)
     subtotal = sum(i['qty'] * i['price'] for i in items)
@@ -210,7 +213,22 @@ def quote(state, lines, codes=None, mode='cod', channel=''):
     discount = min(subtotal, sum(subtotal * val // 100 if kind == 'percent' else val for kind, val in (COUPONS[c] for c in codes)))
     shipping = 250
     cod_fee = 250 if mode == 'cod' else 0
-    return dict(items=items, subtotal=subtotal, shipping=shipping, cod_fee=cod_fee, total=subtotal-discount+shipping+cod_fee,
+    principal = subtotal - discount
+    plans = []
+    if mode == 'emi':
+        if type(months) is not int or months not in EMI_RATES:
+            raise Problem('Select a valid installment term.', 400)
+        for term, rate in EMI_RATES.items():
+            interest = (principal * rate * term + 600) // 1200
+            payment_amount, remainder = divmod(principal + interest, term)
+            plans.append(dict(months=term, rate=rate, interest=interest, installment=payment_amount, final=payment_amount+remainder))
+        plan = next(p for p in plans if p['months'] == months)
+        payment += f' · {months} months'
+    else:
+        if months is not None:
+            raise Problem('Installments require EMI.', 400)
+        plan = None
+    return dict(items=items, subtotal=subtotal, shipping=shipping, cod_fee=cod_fee, total=principal+shipping+cod_fee+(plan['interest'] if plan else 0), emi=plan, emi_plans=plans,
                 coupons=codes, discount=discount, payment_mode=mode, payment_channel=channel, payment_label=payment)
 
 
@@ -294,7 +312,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.api('GET')
         else:
             path = urlsplit(self.path).path
-            if path in ('/checkout', '/checkout/'):
+            if path in ('/checkout', '/checkout/', '/payment-info', '/payment-info/'):
                 self.path = '/index.html'
             elif path in ('/admin', '/admin/'):
                 self.path = '/admin.html'
@@ -388,7 +406,7 @@ class Handler(SimpleHTTPRequestHandler):
             if path in ('/api/quote','/api/order') and user['role']=='customer':
                 lines = data.get('lines')
                 if path.endswith('quote'):
-                    return self.send_json(quote(self.repo.state,lines,data.get('coupons'),data.get('payment_mode','cod'),data.get('payment_channel','')))
+                    return self.send_json(quote(self.repo.state,lines,data.get('coupons'),data.get('payment_mode','cod'),data.get('payment_channel',''),data.get('emi_months')))
                 address = {k:text(data,k,n) for k,n in [('recipient',100),('phone',25),('city',80),('address',250)]}
                 if not re.fullmatch(r'\+?[0-9 ()-]{7,25}',address['phone']) or len(re.sub(r'\D','',address['phone']))<7:
                     raise Problem('Enter a valid phone number.',400)
@@ -397,7 +415,7 @@ class Handler(SimpleHTTPRequestHandler):
                     for o in s['orders'].values():
                         if o['customer']==user['name'] and o['key']==key:
                             return o
-                    q = quote(s,lines,data.get('coupons'),data.get('payment_mode','cod'),data.get('payment_channel',''))
+                    q = quote(s,lines,data.get('coupons'),data.get('payment_mode','cod'),data.get('payment_channel',''),data.get('emi_months'))
                     if q['total'] != data.get('total') or q['items'] != data.get('items') or (data.get('payment_label') is not None and q['payment_label'] != data['payment_label']):
                         raise Problem('Bag prices or details changed. Review the updated quote.',409)
                     for i in q['items']:
@@ -405,7 +423,7 @@ class Handler(SimpleHTTPRequestHandler):
                         variant = next((v for v in product['choices'] if v['sku']==i['sku']),None)
                         (variant if variant else product)['stock'] -= i['qty']
                     oid = secrets.token_hex(5).upper()
-                    order = dict(q,id=oid,key=key,customer=user['name'],address=address,status='Incoming',created=now(),payment='Demo · '+q['payment_label'],tracking='',events=[dict(status='Incoming',at=now())])
+                    order = dict(q,id=oid,key=key,customer=user['name'],address=address,status='Incoming',created=now(),payment=q['payment_label'],tracking='',events=[dict(status='Incoming',at=now())])
                     s['orders'][oid]=order
                     return order
                 return self.send_json(self.repo.transaction(place),201)

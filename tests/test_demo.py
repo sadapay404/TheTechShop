@@ -77,10 +77,14 @@ class DemoTest(unittest.TestCase):
                     self.assertEqual(discounted['cod_fee'],250)
                     for mode in ('upfront','emi'):
                         for provider in ('jazzcash','easypaisa','hbl','card'):
-                            code, prepaid = buyer('quote',{'lines':lines,'payment_mode':mode,'payment_channel':provider})
+                            code, prepaid = buyer('quote',{'lines':lines,'payment_mode':mode,'payment_channel':provider,'emi_months':12 if mode=='emi' else None})
                             self.assertEqual(code,200)
                             self.assertEqual(prepaid['cod_fee'],0)
-                            self.assertEqual(prepaid['total'],p['price']+250)
+                            interest = (p['price'] * 20 + 50) // 100 if mode == 'emi' else 0
+                            self.assertEqual(prepaid['total'],p['price']+250+interest)
+                            if mode == 'emi':
+                                self.assertEqual([plan['months'] for plan in prepaid['emi_plans']],[3,6,12,24,36])
+                                self.assertEqual(prepaid['emi']['installment']*11+prepaid['emi']['final'],p['price']+interest)
                     self.assertEqual(buyer('quote',{'lines':lines,'payment_mode':'emi','payment_channel':''})[0],400)
                     self.assertEqual(buyer('quote',{'lines':lines,'payment_mode':'cod','payment_channel':'hbl'})[0],400)
                     _, quote = buyer('quote',{'lines':lines})

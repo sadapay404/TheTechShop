@@ -3,19 +3,20 @@ const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=
 const categories=['All products','Keyboards','Monitors','Controllers','Mice','Webcams','Audio','Accessories'];
 const icons=['','<rect x="7" y="20" width="50" height="24" rx="4"/><path d="M13 28h38M13 35h38M23 41h18"/>','<rect x="8" y="11" width="48" height="32" rx="3"/><path d="M32 43v10m-11 0h22"/>','<path d="M20 22h24c9 0 14 16 11 22s-10 2-15-4H24c-5 6-12 10-15 4s2-22 11-22Z M21 27v10m-5-5h10m16-3h1m5 6h1"/>','<rect x="18" y="8" width="28" height="48" rx="14"/><path d="M18 26h28M32 8v18"/>','<rect x="8" y="19" width="48" height="24" rx="8"/><circle cx="32" cy="31" r="8"/><path d="M25 50h14m-7-7v7"/>','<path d="M12 37v-6a20 20 0 0 1 40 0v6"/><rect x="9" y="33" width="13" height="19" rx="4"/><rect x="42" y="33" width="13" height="19" rx="4"/>','<path d="M10 23 32 10l22 13v23L32 57 10 46Z M10 23l22 12 22-12M32 35v22"/>'];
 function read(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback}catch{return fallback}}
+let checkoutBagChanged=null;
 let products=[], user=null, category=categories[0], bag=read('tts-bag',[]), query='';
 async function api(path,data){const r=await fetch('/api/'+path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const body=await r.json();if(!r.ok)throw new Error(body.error||'Request failed.');return body}
 function show(title,html){$('#dialog-title').textContent=title;$('#content').innerHTML=html;$('#message').textContent='';if(!$('#dialog').open)$('#dialog').showModal()}
 const adminPage=!!$('#admin-page');
 function error(e){$(adminPage?'#admin-message':'#message').textContent=e.message}
 function run(fn){return async e=>{e?.preventDefault();const button=e?.submitter||e?.currentTarget;if(button instanceof HTMLButtonElement)button.disabled=true;$(adminPage?'#admin-message':'#message').textContent='';try{await fn(e)}catch(err){if(!adminPage&&!$('#dialog').open)show('Something went wrong','');error(err)}finally{if(button instanceof HTMLButtonElement)button.disabled=false}}}
-function updateBag(){localStorage.setItem('tts-bag',JSON.stringify(bag));$('#count').textContent=bag.reduce((s,i)=>s+i.qty,0)}
+function updateBag(){localStorage.setItem('tts-bag',JSON.stringify(bag));$('#count').textContent=bag.reduce((s,i)=>s+i.qty,0);checkoutBagChanged?.();}
 function options(p){return p.choices.length?p.choices:[{sku:p.sku,label:'Standard',price:p.price,stock:p.stock}]}
 const productURL=id=>`/products/${encodeURIComponent(id)}`;
 const priceOf=p=>Math.min(...options(p).map(v=>v.price));
 const stockOf=p=>options(p).reduce((n,v)=>n+v.stock,0);
-function drawCategories(){ $('#categories').innerHTML=categories.map(c=>`<button class="${category===c?'active':''}" aria-pressed="${category===c}">${esc(c)}</button>`).join('');$('#categories').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{category=categories[i];if(location.pathname.startsWith('/products/')){location.assign('/?category='+encodeURIComponent(category));return;}drawCategories();draw();$('#catalog').scrollIntoView({behavior:'smooth'})})}
-function artwork(p){return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[categories.indexOf(p.category)]}</svg>${p.images[0]?`<img src="${esc(p.images[0])}" alt="" loading="lazy">`:''}`}
+function drawCategories(){ $('#categories').innerHTML=categories.map(c=>`<button class="${category===c?'active':''}" aria-pressed="${category===c}">${esc(c)}</button>`).join('');$('#categories').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{category=categories[i];if(!$('#products')){location.assign('/?category='+encodeURIComponent(category));return;}drawCategories();draw();$('#catalog').scrollIntoView({behavior:'smooth'})})}
+function artwork(p, photo=p.cover??p.images[0]){return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[categories.indexOf(p.category)]}</svg>${photo?`<img src="${esc(photo)}" alt="" loading="lazy">`:''}`}
 function distance(a,b){let row=Array.from({length:b.length+1},(_,i)=>i);for(const [i,c] of [...a].entries()){const next=[i+1];for(const [j,d] of [...b].entries())next.push(Math.min(row[j+1]+1,next[j]+1,row[j]+(c!==d)));row=next}return row[b.length]}
 function searchSuggestions(){
   const input=$('#query'), list=$('#suggestions'), value=input.value.trim().toLowerCase();
@@ -41,9 +42,10 @@ $('#catalog-title').textContent=query?'Search results':category===categories[0]?
 $('#result').textContent=`${list.length} ${list.length===1?'product':'products'}`;
 let suggestion='';if(!list.length&&q.length>2){const words=[...new Set(products.flatMap(p=>p.name.toLowerCase().match(/[\w-]+/g)||[]))];suggestion=q.split(/\s+/).map(w=>words.reduce((best,v)=>distance(w,v)<distance(w,best)&&distance(w,v)<=2?v:best,w+'\u0000\u0000\u0000')).map((w,i)=>w.includes('\u0000')?q.split(/\s+/)[i]:w).join(' ');if(suggestion===q)suggestion=''}
 $('#products').innerHTML=list.length?list.map(p=>`<article class="card"><a class="picture" href="${productURL(p.id)}" aria-label="View ${esc(p.name)}">${artwork(p)}</a><div class="card-body"><div class="row meta"><span>${esc(p.category)}</span><span>${p.reviews?.length?'★ '+p.rating:p.rating?'★ '+p.rating+' demo':'Not rated'}</span></div><h3><a href="${productURL(p.id)}">${esc(p.name)}</a></h3><div class="row"><strong>${p.choices.length?'From ':''}${money(priceOf(p))}</strong><small class="${stockOf(p)?'stock':'out'}">${stockOf(p)?'In stock':'Out of stock'}</small></div><button type="button" class="card-add" data-bag="${esc(p.id)}" ${stockOf(p)?'':'disabled'}>Add To Bag</button></div></article>`).join(''):`<div class="panel">${suggestion?`<button id="suggest">Did you mean “${esc(suggestion)}”?</button>`:'No products match. Try a different search or adjust your filters.'}</div>`;
-$('#products').querySelectorAll('[data-bag]').forEach(button=>button.onclick=()=>{const p=products.find(item=>item.id===button.dataset.bag), available=options(p).filter(v=>v.stock);if(options(p).length>1){location.assign(productURL(p.id));return;}if(addItem(p,available[0])){button.textContent='Added ✓';$('#catalog-feedback').textContent=p.name+' added to your bag.';setTimeout(()=>{button.textContent='Add To Bag'},1200);}else $('#catalog-feedback').textContent='The available quantity is already in your bag.';});
+$('#products').querySelectorAll('[data-bag]').forEach(button=>button.onclick=()=>{const p=products.find(item=>item.id===button.dataset.bag), available=options(p).filter(v=>v.stock);if(options(p).length>1){location.assign(productURL(p.id));return;}if(addItem(p,available[0])){celebrateBag(button);button.textContent='Added ✓';$('#catalog-feedback').textContent=p.name+' added to your bag.';setTimeout(()=>{button.textContent='Add To Bag'},1200);}else $('#catalog-feedback').textContent='The available quantity is already in your bag.';});
 if($('#suggest'))$('#suggest').onclick=()=>{$('#query').value=query=suggestion;draw()};
 }
+const specLabels={Keyboards:['Layout','Switches'],Monitors:['Refresh / size','Panel / resolution'],Controllers:['Connection','Platform'],Mice:['Connection','Sensor'],Webcams:['Resolution','Connection']};
 const demoDetails={
   Controllers:['PlayStation 5, PC, laptop, and compatible mobile devices (varies by model).','Controller\nQuick-start guide'],
   Keyboards:['PC and laptop with a compatible USB port.','Keyboard\nUSB cable\nQuick-start guide'],
@@ -51,6 +53,18 @@ const demoDetails={
   Monitors:['PC, laptop, and consoles with a compatible display output.','Monitor\nStand\nPower cable'],
   Webcams:['PC and laptop with a compatible USB port.','Webcam\nMount\nQuick-start guide']
 };
+function celebrateBag(button){
+  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+  const rect=button.getBoundingClientRect(), colors=['#bb9cff','#f2c178','#f995c1','#90e7cf','#a3c5ff'];
+  button.classList.remove('bag-pulse');void button.offsetWidth;button.classList.add('bag-pulse');
+  for(const end of [.2,.8])for(let i=0;i<12;i++){
+    const piece=document.createElement('i'), angle=Math.PI+(i/11)*Math.PI, distance=28+Math.random()*65;
+    piece.className='bag-pop';piece.setAttribute('aria-hidden','true');
+    Object.assign(piece.style,{left:`${rect.left+rect.width*end}px`,top:`${rect.top+rect.height*.35}px`,background:colors[i%colors.length]});
+    piece.style.setProperty('--dx',`${Math.cos(angle)*distance}px`);piece.style.setProperty('--dy',`${Math.sin(angle)*distance-16}px`);piece.style.setProperty('--spin',`${90+i*53}deg`);
+    document.body.append(piece);setTimeout(()=>piece.remove(),750);
+  }
+}
 function addItem(p,variant){
   const found=bag.find(i=>i.id===p.id&&i.sku===variant.sku);
   if((found?.qty||0)>=Math.min(variant.stock,99))return false;
@@ -61,30 +75,31 @@ function detail(id){
   const p=products.find(p=>p.id===id), root=$('main');
   document.title=(p?.name||'Product unavailable')+' — TheTechShop';
   if(!p){root.innerHTML='<section class="product-page"><a href="/">← Back to catalog</a><h1>Product unavailable</h1><p>This product is no longer listed.</p></section>';return;}
+  const gallery=p.images.length?p.images:(p.cover?[p.cover]:[]);
   const variants=options(p), initial=Math.max(0,variants.findIndex(v=>v.stock>0)), reviews=p.reviews||[], demo=demoDetails[p.category]||['Check the connection requirements for your device.','Product\nQuick-start guide'];
   root.innerHTML=`<section class="product-page">
     <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Store</a><span>›</span><a href="/?category=${encodeURIComponent(p.category)}">${esc(p.category)}</a></nav>
-    <div class="product-layout"><div class="product-gallery"><div id="product-image" class="picture">${artwork(p)}</div>
-    ${p.images.length>1?`<div class="gallery gallery-thumbs">${p.images.map((src,i)=>`<button type="button" data-photo="${i}" aria-label="Show photo ${i+1}" aria-pressed="${!i}"><img src="${esc(src)}" alt=""></button>`).join('')}</div>`:''}</div>
+    <div class="product-layout"><div class="product-gallery"><div id="product-image" class="picture">${artwork(p,gallery[0]||'')}</div>
+    ${gallery.length>1?`<div class="gallery gallery-thumbs">${gallery.map((src,i)=>`<button type="button" data-photo="${i}" aria-label="Show photo ${i+1}" aria-pressed="${!i}"><img src="${esc(src)}" alt=""></button>`).join('')}</div>`:''}</div>
     <div class="product-buy"><div class="eyebrow">${esc(p.category)} / ${esc(p.brand)}</div><h1>${esc(p.name)}</h1>
     <a href="#reviews" class="review-link">${reviews.length?`★ ${p.rating} · ${reviews.length} ${reviews.length===1?'review':'reviews'}`:'Read or write a review ↘'}</a>
     <strong class="product-price" id="variant-price"></strong><p class="variant-stock" id="availability" role="status"></p>
-    <fieldset class="variant-grid"><legend>Configuration</legend>${variants.map((v,i)=>`<label class="variant-option"><input type="radio" name="variant" value="${i}" ${i===initial?'checked':''}><span><strong>${esc(v.label)}</strong><small>${money(v.price)}${v.stock?'':' · Sold out'}</small></span></label>`).join('')}</fieldset>
+    <fieldset class="variant-grid"><legend>Configuration</legend>${variants.map((v,i)=>`<label class="variant-option"><input type="radio" name="variant" value="${i}" ${i===initial?'checked':''}><span><strong>${esc(v.label)}</strong>${v.specs?`<small class="specs">${esc(v.specs)}</small>`:''}<small>${money(v.price)}${v.stock?'':' · Sold out'}</small></span></label>`).join('')}</fieldset>
     <button class="primary buy-button" id="add">Add To Bag</button><p id="product-message" role="status"></p>
     <small class="muted">New condition · Prices include tax · Demo checkout</small></div></div>
-    <div class="product-info"><section class="info-panel"><div class="eyebrow">PRODUCT DETAILS</div><h2>Overview</h2><p class="specs">${esc(p.description||`${p.name} is listed in our ${p.category.toLowerCase()} catalog. Specifications shown here are for demo purposes.`)}</p><h3>Specifications</h3><dl>${p.specs.split('\n').filter(Boolean).map((line,i)=>{const j=line.indexOf(':');return j>0?`<div><dt>${esc(line.slice(0,j))}</dt><dd>${esc(line.slice(j+1).trim())}</dd></div>`:`<div><dt>Feature ${i+1}</dt><dd>${esc(line)}</dd></div>`}).join('')}</dl>${p.link?`<a class="button-link" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">Product reference ↗</a>`:''}</section>
+    <div class="product-info"><section class="info-panel"><div class="eyebrow">PRODUCT DETAILS</div><h2>Overview</h2><p class="specs">${esc(p.description||'Sample product details. Verify specifications before purchase.')}</p><h3>Specifications</h3><dl>${p.specs.split('\n').filter(Boolean).map((line,i)=>{const j=line.indexOf(':');return j>0?`<div><dt>${esc(line.slice(0,j))}</dt><dd>${esc(line.slice(j+1).trim())}</dd></div>`:`<div><dt>${esc((specLabels[p.category]||[])[i]||'Detail')}</dt><dd>${esc(line)}</dd></div>`}).join('')}</dl>${p.link?`<a class="button-link" href="${esc(p.link)}" target="_blank" rel="noopener noreferrer">Product reference ↗</a>`:''}</section>
     <section class="info-panel"><div class="eyebrow">SETUP</div><h2>Compatibility</h2><p class="specs">${esc(p.compatibility||demo[0])}</p><h3>What's in the box</h3><ul>${(p.box||demo[1]).split('\n').filter(Boolean).map(v=>`<li>${esc(v)}</li>`).join('')}</ul>${!p.compatibility||!p.box?'<small class="muted">Sample details. Verify compatibility before purchase.</small>':''}</section></div>
-    <section class="info-panel reviews-panel" id="reviews"><div class="eyebrow">CUSTOMER FEEDBACK</div><h2>Reviews</h2><div id="review-list"></div><div id="review-entry"></div></section></section>`;
+    <section class="info-panel reviews-panel" id="reviews"><div class="eyebrow">CUSTOMER FEEDBACK</div><h2>Reviews</h2><div class="review-layout"><div id="review-list"></div><div id="review-entry"></div></div></section></section>`;
   const selected=()=>variants[Number($('input[name="variant"]:checked').value)];
   const update=()=>{const v=selected();$('#variant-price').textContent=money(v.price);$('#availability').className=v.stock?'stock':'out';$('#availability').textContent=`${v.stock?'In stock':'Out of stock'} · ${v.sku}`;$('#add').disabled=!v.stock;$('#product-message').textContent='';};
   root.querySelectorAll('input[name="variant"]').forEach(el=>el.onchange=update);update();
-  root.querySelectorAll('[data-photo]').forEach(btn=>btn.onclick=()=>{const i=Number(btn.dataset.photo);$('#product-image').innerHTML=`<img src="${esc(p.images[i])}" alt="${esc(p.name)} — photo ${i+1}">`;root.querySelectorAll('[data-photo]').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));});
-  $('#add').onclick=()=>{$('#product-message').textContent=addItem(p,selected())?'Added to your bag.':'The available quantity is already in your bag.';};
+  root.querySelectorAll('[data-photo]').forEach(btn=>btn.onclick=()=>{const i=Number(btn.dataset.photo);$('#product-image').innerHTML=`<img src="${esc(gallery[i])}" alt="${esc(p.name)} — photo ${i+1}">`;root.querySelectorAll('[data-photo]').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));});
+  $('#add').onclick=()=>{const added=addItem(p,selected());if(added)celebrateBag($('#add'));$('#product-message').textContent=added?'Added to your bag.':'The available quantity is already in your bag.';};
   renderReviews(p);
 }
 function renderReviews(p){
   const reviews=p.reviews||[], entry=$('#review-entry');
-  $('#review-list').innerHTML=reviews.length?reviews.map(r=>`<article class="review"><div class="row"><strong>${esc(r.author)}</strong><span aria-label="${r.rating} out of 5 stars">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</span></div><p class="specs">${esc(r.body)}</p></article>`).join(''):'<p>No Reviews So Far</p>';
+  $('#review-list').innerHTML=reviews.length?reviews.map(r=>`<article class="review"><div class="row"><strong>${esc(r.author)}</strong><span aria-label="${r.rating} out of 5 stars">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</span></div><p class="specs">${esc(r.body)}</p></article>`).join(''):'<p class="review-empty">No Reviews So Far</p>';
   if(!user){entry.innerHTML='<button type="button" id="review-signin">Sign in to write a review</button>';$('#review-signin').onclick=()=>account('login',()=>{$('#dialog').close();renderReviews(p);});return;}
   if(user.role!=='customer')return;
   const own=reviews.find(r=>r.author===user.name);
@@ -96,27 +111,65 @@ function sessionLabel(){$('#account').textContent=user?.role==='admin'?'Admin':u
 async function logout(){await api('logout',{});user=null;sessionLabel();$('#dialog').close();if(location.pathname.startsWith('/products/'))route()}
 function orderCard(o){return `<div class="panel"><div class="row"><strong>#${esc(o.id)}</strong><span>${esc(o.status)}</span></div><p>${o.items.map(i=>`${esc(i.name)} (${esc(i.label)}) × ${i.qty}`).join('<br>')}</p><p>${money(o.total)} · ${esc(o.payment)} · ${esc(o.created.slice(0,10))}</p>${o.tracking?`<p>Tracking: ${esc(o.tracking)}</p>`:''}<details><summary>Status history</summary>${o.events.map(e=>`<p>${esc(e.status)} · ${esc(new Date(e.at).toLocaleString())}</p>`).join('')}</details></div>`}
 async function history(){const [orders,profile]=await Promise.all([api('orders'),api('me')]);show('Your account',`<div class="account-summary row"><div><div class="eyebrow">CUSTOMER PROFILE</div><strong>${esc(profile.display_name||user.name)}</strong><div class="meta">@${esc(user.name)}</div>${profile.email?`<small>${esc(profile.email)}</small>`:''}</div><button id="logout">Sign out</button></div><h3>Order history</h3>${orders.length?orders.map(orderCard).join(''):'<p>No orders yet.</p>'}`);$('#logout').onclick=run(logout)}
-function showBag(){show('Shopping bag',bag.length?`${bag.map((i,n)=>{const p=products.find(p=>p.id===i.id),v=p&&options(p).find(v=>v.sku===i.sku);return `<div class="panel row"><div><strong>${esc(p?.name||'Unavailable item')}</strong><p>${v?`${esc(v.label)} · ${money(v.price)}`:'Remove this item before checkout.'}</p></div><label>Qty <input class="qty" data-qty="${n}" type="number" aria-label="Quantity for ${esc(p?.name||i.sku)}" min="1" max="99" value="${i.qty}"></label><button data-remove="${n}">Remove</button></div>`}).join('')}<p>Delivery and current totals are confirmed at checkout.</p><button class="primary" id="checkout">Review checkout</button>`:'<p>Your bag is empty.</p>');$('#content').querySelectorAll('[data-qty]').forEach(i=>i.onchange=()=>{bag[i.dataset.qty].qty=Math.max(1,Math.min(99,Math.trunc(Number(i.value))||1));updateBag();showBag()});$('#content').querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{bag.splice(b.dataset.remove,1);updateBag();showBag()});if($('#checkout'))$('#checkout').onclick=run(()=>user?.role==='customer'?checkout():user?error(new Error('Sign in as a customer to check out.')):account('login',checkout))}
-async function checkout(){
-  let q=await api('quote',{lines:bag}), key=crypto.randomUUID();
-  show('Review checkout',`<p>Pakistan delivery · Demo cash on delivery · Do not use real contact details.</p>
-    <div class="panel" id="checkout-total"></div>
-    <form id="coupon-form" class="stack"><label>Coupon code<input name="coupon" placeholder="Enter a code" required maxlength="30"></label><button type="submit">Apply coupon</button></form><div id="applied-coupons" class="actions"></div><p id="coupon-feedback" role="status">Demo codes: WELCOME10 and TECH500. Both can be used together.</p>
-    <form class="stack" id="orderform"><label>Recipient<input name="recipient" maxlength="100" required></label><label>Phone<input name="phone" type="tel" maxlength="25" required></label><label>City<input name="city" maxlength="80" required></label><label>Street address<textarea name="address" maxlength="250" required></textarea></label><div class="actions"><button type="button" id="back">Back to bag</button><button class="primary" id="place">Place demo order</button></div></form>`);
-  const drawTotal=()=>{
-    $('#checkout-total').innerHTML=`${q.items.map(i=>`<div class="row"><span>${esc(i.name)} × ${i.qty}</span><span>${money(i.price*i.qty)}</span></div>`).join('')}<hr><div class="row"><span>Subtotal (tax included)</span><span>${money(q.subtotal)}</span></div>${q.discount?`<div class="row stock"><span>Coupon savings</span><span>−${money(q.discount)}</span></div>`:''}<div class="row"><span>Delivery</span><span>${money(q.shipping)}</span></div><div class="row"><strong>Total</strong><strong>${money(q.total)}</strong></div>`;
-    $('#applied-coupons').innerHTML=q.coupons.map(c=>`<button data-coupon="${esc(c)}" aria-label="Remove ${esc(c)}">${esc(c)} ×</button>`).join('');
-    $('#applied-coupons').querySelectorAll('button').forEach(b=>b.onclick=run(()=>updateCoupons(q.coupons.filter(c=>c!==b.dataset.coupon))));
+function showBag(){show('Shopping bag',bag.length?`${bag.map((i,n)=>{const p=products.find(p=>p.id===i.id),v=p&&options(p).find(v=>v.sku===i.sku);return `<div class="panel row"><div><strong>${esc(p?.name||'Unavailable item')}</strong><p>${v?`${esc(v.label)} · ${money(v.price)}`:'Remove this item before checkout.'}</p></div><label>Qty <input class="qty" data-qty="${n}" type="number" aria-label="Quantity for ${esc(p?.name||i.sku)}" min="1" max="99" value="${i.qty}"></label><button data-remove="${n}">Remove</button></div>`}).join('')}<p>Delivery and current totals are confirmed at checkout.</p><button class="primary" id="checkout">Review checkout</button>`:'<p>Your bag is empty.</p>');$('#content').querySelectorAll('[data-qty]').forEach(i=>i.onchange=()=>{bag[i.dataset.qty].qty=Math.max(1,Math.min(99,Math.trunc(Number(i.value))||1));updateBag();showBag()});$('#content').querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{bag.splice(b.dataset.remove,1);updateBag();showBag()});if($('#checkout'))$('#checkout').onclick=checkout}
+const checkoutPath=/^\/checkout\/?$/;
+const providers=[['jazzcash','JazzCash','webp'],['easypaisa','Easypaisa','webp'],['hbl','HBL','webp'],['card','Credit / Debit Card','svg']];
+const checkoutModes=[['upfront','Pay upfront','One payment'],['emi','EMI','Pay in installments'],['cod','Cash on delivery','Rs. 250 security fee']];
+function checkout(){if(checkoutPath.test(location.pathname)){$('#dialog').close();return;}location.assign('/checkout');}
+async function renderCheckout(){
+  checkoutBagChanged=null;
+  const root=$('main');document.title='Checkout — TheTechShop';
+  root.innerHTML=`<section class="checkout-page"><nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Store</a><span>›</span><span>Checkout</span></nav><div class="checkout-heading"><div><div class="eyebrow">ORDER REVIEW</div><h1>Checkout</h1></div><button type="button" id="edit-bag">Edit bag</button></div><div id="checkout-body"></div></section>`;
+  $('#edit-bag').onclick=showBag;
+  if(!bag.length){$('#checkout-body').innerHTML='<div class="checkout-card"><h2>Your bag is empty</h2><p>Choose something from the catalog to get started.</p><a href="/" class="button-link">Browse products</a></div>';return;}
+  if(user?.role!=='customer'){
+    $('#checkout-body').innerHTML=`<div class="checkout-card"><h2>${user?'Customer account required':'Sign in to continue'}</h2><p>${user?'Admin accounts cannot place customer orders.':'Your bag is saved on this device.'}</p><button type="button" class="primary" id="checkout-signin">${user?'Sign out':'Sign in'}</button></div>`;
+    $('#checkout-signin').onclick=run(async()=>{if(user){await logout();await renderCheckout();}else account('login',()=>{$('#dialog').close();return renderCheckout();});});return;
+  }
+  let q=null,busy=false,coupons=[];
+  $('#checkout-body').innerHTML=`<form class="checkout-layout" id="checkout-form"><div class="checkout-steps">
+    <section class="checkout-card" aria-labelledby="delivery-title"><div class="step-title"><span>01</span><div><h2 id="delivery-title">Delivery details</h2><p>Delivery is available within Pakistan.</p></div></div>
+    <div class="form-grid"><label>Full name<input name="recipient" autocomplete="shipping name" maxlength="100" required placeholder="Recipient name"></label><label>Phone number<input name="phone" type="tel" autocomplete="shipping tel" maxlength="25" required placeholder="03XX XXXXXXX"></label><label>City<input name="city" autocomplete="shipping address-level2" maxlength="80" required placeholder="e.g. Rawalpindi"></label><label>Country<input value="Pakistan" readonly></label><label class="wide">Street address<textarea name="address" autocomplete="shipping street-address" maxlength="250" required placeholder="House, street, and area"></textarea></label></div></section>
+    <section class="checkout-card" aria-labelledby="payment-title"><div class="step-title"><span>02</span><div><h2 id="payment-title">Payment</h2><p>Choose how you’d like to pay.</p></div></div>
+    <fieldset class="choice-field"><legend class="sr-only">Payment option</legend><div class="payment-modes">${checkoutModes.map(([id,label,sub],i)=>`<label class="payment-choice"><input type="radio" name="payment_mode" value="${id}" ${i?'':'checked'}><span><strong>${label}</strong><small>${sub}</small></span></label>`).join('')}</div></fieldset>
+    <fieldset id="provider-field" class="choice-field"><legend>Payment method</legend><div class="providers">${providers.map(([id,label,ext],i)=>`<label class="provider"><input type="radio" name="payment_channel" value="${id}" ${i===3?'checked':''}><img src="/payments/${id}.${ext}" alt=""><span>${label}</span></label>`).join('')}</div></fieldset>
+    <p class="payment-notice" id="payment-notice" role="status"></p></section></div>
+    <aside class="checkout-card checkout-summary" aria-labelledby="summary-title"><div class="step-title"><span>03</span><div><h2 id="summary-title">Order summary</h2><p>Review your items and total.</p></div></div><div id="checkout-items"></div>
+    <div class="promo-block"><label for="checkout-coupon">Coupon code</label><div class="coupon-entry"><input id="checkout-coupon" maxlength="30" placeholder="Enter code"><button type="button" id="apply-coupon">Apply</button></div><small>Demo: WELCOME10 and TECH500 can be combined.</small><div id="applied-coupons" class="actions"></div></div>
+    <div id="checkout-totals" aria-live="polite"></div><p id="checkout-feedback" role="status"></p><button class="primary place-order" id="place" disabled>Place demo order</button><p class="checkout-demo-note">No payment is collected. Use fictional contact details.</p></aside></form>`;
+  const form=$('#checkout-form'), channelField=$('#provider-field');
+  const payment=()=>{const mode=form.elements.payment_mode.value;return {payment_mode:mode,payment_channel:mode==='cod'?'':form.elements.payment_channel.value};};
+  function setPaymentUI(){const mode=payment().payment_mode;channelField.hidden=mode==='cod';channelField.disabled=mode==='cod';$('#payment-notice').textContent=mode==='cod'?'A Rs. 250 COD security fee is added separately from delivery.':mode==='emi'?'EMI is a demo selection. No installment schedule, eligibility check, or financing is offered here.':'This is a demo. You will not be redirected or asked for payment credentials.';}
+  function setBusy(next){busy=next;$('#place').disabled=next||!q;$('#apply-coupon').disabled=next;form.querySelectorAll('[data-remove-code]').forEach(b=>b.disabled=next);}
+  function draw(){
+    $('#checkout-items').innerHTML=q.items.map(i=>{const p=products.find(p=>p.id===i.id);return `<div class="checkout-item"><div class="picture">${p?artwork(p):''}</div><div><strong>${esc(i.name)}</strong><small>${esc(i.label)} · Qty ${i.qty}</small></div><strong>${money(i.price*i.qty)}</strong></div>`;}).join('');
+    $('#checkout-totals').innerHTML=`<div class="receipt-lines"><div><span>Subtotal</span><strong>${money(q.subtotal)}</strong></div>${q.discount?`<div class="stock"><span>Coupon savings</span><strong>−${money(q.discount)}</strong></div>`:''}<div><span>Delivery</span><strong>${money(q.shipping)}</strong></div>${q.cod_fee?`<div><span>COD security fee</span><strong>${money(q.cod_fee)}</strong></div>`:''}<div class="receipt-total"><span>Total <small>PKR · tax included</small></span><strong>${money(q.total)}</strong></div></div>`;
+    $('#applied-coupons').innerHTML=q.coupons.map(c=>`<button type="button" data-remove-code="${esc(c)}" aria-label="Remove ${esc(c)}">${esc(c)} ×</button>`).join('');
+    form.querySelectorAll('[data-remove-code]').forEach(b=>b.onclick=()=>loadQuote(coupons.filter(c=>c!==b.dataset.removeCode),true));
+  }
+  let revision=0;
+  async function loadQuote(next=coupons,couponAction=false){
+    const seq=++revision;setBusy(true);$('#checkout-feedback').textContent='';
+    try{const fresh=await api('quote',{lines:bag,coupons:next,...payment()});if(seq!==revision)return false;q=fresh;coupons=fresh.coupons;draw();return true;}
+    catch(err){if(seq===revision){if(!couponAction)q=null;$('#checkout-feedback').textContent=err.message;}return false;}
+    finally{if(seq===revision)setBusy(false);}
+  }
+  async function applyCoupon(){const field=$('#checkout-coupon'), value=field.value.trim();if(!value||busy)return;if(await loadQuote([...coupons,value],true))field.value='';}
+  $('#apply-coupon').onclick=applyCoupon;$('#checkout-coupon').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();applyCoupon();}};
+  form.addEventListener('change',e=>{if(e.target.name.startsWith('payment_')){setPaymentUI();loadQuote();}});
+  form.onsubmit=async e=>{
+    e.preventDefault();if(busy||!q)return;
+    setBusy(true);$('#checkout-feedback').textContent='';form.querySelectorAll('[name^="payment_"]').forEach(input=>input.disabled=true);
+    $('#edit-bag').disabled=$('#cart').disabled=true;
+    const keyName='tts-order:'+user.name+':'+JSON.stringify(bag);
+    let key=crypto.randomUUID();
+    try{key=sessionStorage.getItem(keyName)||key;sessionStorage.setItem(keyName,key);}catch{/* The checkout still works when browser storage is blocked. */}
+    try{const order=await api('order',{...Object.fromEntries(new FormData(form)),lines:bag,items:q.items,total:q.total,key,coupons:q.coupons,payment_mode:q.payment_mode,payment_channel:q.payment_channel,payment_label:q.payment_label});try{sessionStorage.removeItem(keyName);}catch{}checkoutBagChanged=null;bag=[];updateBag();$('#checkout-body').innerHTML=`<section class="checkout-card success-card"><span class="success-icon">✓</span><div class="eyebrow">ORDER CONFIRMATION</div><h2>Demo order placed</h2><p>Your reference is <strong>#${esc(order.id)}</strong>. No payment was collected.</p>${orderCard(order)}<div class="actions"><a href="/" class="button-link">Continue shopping</a><button type="button" id="all-orders">Order history</button></div></section>`;$('#edit-bag').hidden=true;$('#all-orders').onclick=run(history);}
+    catch(err){form.querySelectorAll('[name^="payment_"]').forEach(input=>input.disabled=false);if(err.message.includes('Review the updated quote'))await loadQuote();$('#checkout-feedback').textContent=err.message;setBusy(false);}
+    finally{$('#edit-bag').disabled=$('#cart').disabled=false;}
   };
-  async function updateCoupons(codes){const place=$('#place');place.disabled=true;try{q=await api('quote',{lines:bag,coupons:codes});drawTotal();}finally{place.disabled=false;}}
-  drawTotal();
-  $('#coupon-form').onsubmit=run(async e=>{const field=e.target.elements.coupon;await updateCoupons([...q.coupons,field.value]);field.value='';});
-  $('#back').onclick=showBag;
-  $('#orderform').onsubmit=run(async e=>{
-    const payload={...Object.fromEntries(new FormData(e.target)),lines:bag,items:q.items,total:q.total,key,coupons:q.coupons};
-    try{const order=await api('order',payload);bag=[];updateBag();show('Order placed',`${orderCard(order)}<button id="all-orders">View order history</button>`);$('#all-orders').onclick=run(history);refreshProducts().catch(console.error);}
-    catch(err){if(!err.message.includes('Review the updated quote'))throw err;q=await api('quote',{lines:bag,coupons:q.coupons});drawTotal();error(err);}
-  });
+  checkoutBagChanged=()=>{if(bag.length)loadQuote();else renderCheckout();};
+  setPaymentUI();await loadQuote();
 }
 const tabs={orders:'All Orders',pending:'Pending Orders',delivered:'Delivered Orders',cancelled:'Cancelled Orders',products:'Products',users:'Users'};
 function currentTab(){return tabs[location.hash.slice(1)]||tabs.orders}
@@ -154,23 +207,79 @@ function userEditor(u){
   $('#delete-customer').onclick=run(()=>{if(confirm(`Delete @${u.username}? Order records will be retained.`))return save('delete');});
   $('#back-users').onclick=run(()=>admin(tabs.users));
 }
-function editor(p={}){const field=(k,label,type='text',fallback='')=>`<label>${label}<input name="${k}" type="${type}" value="${esc(p[k]??fallback)}" ${type==='number'?'min="0" step="1"':''} required></label>`;adminView(p.id?'Edit product':'Add product',`<form id="product-form" class="stack admin-form">${field('name','Product name')}${field('brand','Brand')}${field('sku','Base SKU')}<label>Category<select name="category">${categories.slice(1).map(c=>`<option ${c===p.category?'selected':''}>${esc(c)}</option>`).join('')}</select></label>${field('price','Base price (PKR)','number')}${field('stock','Base stock','number',0)}${field('launch','Launch date','date',new Date().toISOString().slice(0,10))}<label>Description<textarea name="description" maxlength="3000">${esc(p.description)}</textarea></label><label>Compatibility<textarea name="compatibility" maxlength="500" placeholder="PlayStation 5, PC, laptop, mobile">${esc(p.compatibility)}</textarea></label><label>What's in the box (one item per line)<textarea name="box" maxlength="1000">${esc(p.box)}</textarea></label><label>Specifications<textarea name="specs" maxlength="2000" required>${esc(p.specs)}</textarea></label><label>Product reference URL (optional)<input type="url" name="link" maxlength="500" value="${esc(p.link)}" placeholder="https://"></label>${p.id&&p.active?`<p>Storefront link: <a href="${productURL(p.id)}" target="_blank" rel="noopener">${productURL(p.id)} ↗</a></p>`:''}<label>Gallery (one uploaded image path or HTTPS URL per line)<textarea name="images">${esc(p.images?.join('\n'))}</textarea></label><div class="actions"><label>Product photo (JPEG, PNG, WebP; max 2 MiB)<input type="file" id="product-photo" accept="image/jpeg,image/png,image/webp"></label><button type="button" id="upload-photo">Upload photo</button></div><label>Variants, one per line: SKU | label | PKR | stock<textarea name="choices">${esc(p.choices?.map(v=>[v.sku,v.label,v.price,v.stock].join(' | ')).join('\n'))}</textarea></label><label><span><input type="checkbox" name="active" ${p.active!==false?'checked':''}> Listed in catalog</span></label><div class="actions"><button id="admin-back" type="button">Back</button><button class="primary">Save product</button></div></form>`);$('#admin-back').onclick=run(()=>admin('Products'));$('#upload-photo').onclick=run(uploadPhoto);$('#product-form').onsubmit=run(async e=>{const f=Object.fromEntries(new FormData(e.target));const lines=v=>v.split('\n').map(s=>s.trim()).filter(Boolean);f.choices=lines(f.choices).map(line=>{const parts=line.split('|').map(s=>s.trim());if(parts.length!==4||parts.some(s=>!s))throw new Error('Each variant needs SKU, label, price, and stock.');const [sku,label,price,stock]=parts;return {sku,label,price:Number(price),stock:Number(stock)}});await api('admin/product',{...f,id:p.id||'',price:Number(f.price),stock:Number(f.stock),active:!!f.active,images:lines(f.images)});await refreshProducts();await admin('Products');$('#admin-message').textContent='Product saved.'})}
-async function uploadPhoto(){
-  const file=$('#product-photo').files[0], gallery=$('#product-form').elements.images;
-  if(!file||file.size>2*1024*1024)throw new Error('Choose a JPEG, PNG, or WebP file up to 2 MiB.');
-  if(gallery.value.split('\n').filter(line=>line.trim()).length>=8)throw new Error('A product can have at most eight images.');
-  const data=await new Promise((resolve,reject)=>{
-    const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);
-    reader.onerror=()=>reject(new Error('Could not read the image.'));reader.readAsDataURL(file);
+const cleanLines=value=>value.split('\n').map(s=>s.trim()).filter(Boolean);
+function editor(p={}){
+  const variants=(p.choices||[]).map(v=>({...v}));
+  const field=(name,label,{type='text',fallback='',max,required=true}={})=>`<label>${label}<input name="${name}" type="${type}" value="${esc(p[name]??fallback)}" ${max?`maxlength="${max}"`:''} ${type==='number'?`min="${name==='price'?1:0}" step="1"`:''} ${required?'required':''}></label>`;
+  const area=(name,label,max,placeholder='')=>`<label>${label}<textarea name="${name}" maxlength="${max}" placeholder="${esc(placeholder)}">${esc(p[name])}</textarea></label>`;
+  adminView(p.id?'Edit product':'Add product',`<form id="product-form" class="product-editor">
+    <section class="editor-section"><div class="editor-heading"><h2>Basics</h2>${p.id&&p.active?`<a class="button-link" href="${productURL(p.id)}" target="_blank" rel="noopener">View product ↗</a>`:''}</div>
+    <div class="form-grid"><div class="wide">${field('name','Product name',{max:120})}</div>${field('brand','Brand',{max:80})}<label>Category<select name="category">${categories.slice(1).map(c=>`<option ${c===p.category?'selected':''}>${esc(c)}</option>`).join('')}</select></label>${field('sku','Base SKU',{max:40})}${field('launch','Launch date',{type:'date',fallback:new Date().toISOString().slice(0,10)})}${field('price','Base price (PKR)',{type:'number'})}${field('stock','Base stock',{type:'number',fallback:0})}</div>
+    <label class="editor-checkbox"><input type="checkbox" name="active" ${p.active!==false?'checked':''}> Listed in catalog</label></section>
+    <section class="editor-section"><div class="editor-heading"><h2>Images</h2></div><div class="editor-media">
+    <div class="media-field"><label for="product-cover">Product Image</label><small>Shown on storefront cards.</small><input id="product-cover" name="cover" maxlength="500" value="${esc(p.cover??p.images?.[0])}" placeholder="HTTPS URL or upload"><div id="cover-preview" class="media-previews"></div><label for="cover-file" class="file-label">Upload product image</label><div class="file-row"><input id="cover-file" type="file" accept="image/jpeg,image/png,image/webp"><button type="button" data-upload="cover">Upload</button></div><small role="status" id="cover-feedback"></small></div>
+    <div class="media-field"><label for="product-gallery">Image Gallery</label><small>Shown on the product page. One URL per line, up to eight.</small><textarea id="product-gallery" name="images" placeholder="HTTPS URLs or uploads">${esc(p.images?.join('\n'))}</textarea><div id="gallery-preview" class="media-previews"></div><label for="gallery-file" class="file-label">Upload gallery images</label><div class="file-row"><input id="gallery-file" type="file" accept="image/jpeg,image/png,image/webp" multiple><button type="button" data-upload="gallery">Upload</button></div><small role="status" id="gallery-feedback"></small></div></div><p class="muted editor-hint">JPEG, PNG, or WebP · up to 2 MiB each. Save the product after uploading.</p></section>
+    <section class="editor-section"><div class="editor-heading"><div><h2>Variants</h2><p>Each variant has its own price and stock. Save the product to publish changes.</p></div><button type="button" id="new-variant">Add Variants</button></div><div id="variant-list"></div></section>
+    <section class="editor-section"><div class="editor-heading"><h2>Product details</h2></div><div class="form-grid"><div class="wide">${area('description','Description',3000,'What should buyers know about this product?')}</div><div class="wide"><label>Specifications<textarea name="specs" maxlength="2000" required placeholder="Layout: 75%&#10;Switches: Mechanical">${esc(p.specs)}</textarea></label></div>${area('compatibility','Compatibility',500,'PC, laptop, PlayStation 5…')}${area('box',"What's in the box",1000,'One item per line')}<div class="wide">${field('link','Product reference URL (optional)',{type:'url',max:500,required:false})}</div></div></section>
+    <div class="editor-actions"><button id="admin-back" type="button">Back to products</button><button class="primary" id="save-product">Save product</button></div></form>
+    <dialog id="variant-dialog" aria-labelledby="variant-title"><div class="dialog-head"><h2 id="variant-title"></h2><button type="button" id="close-variant" aria-label="Close variant editor">×</button></div><div id="variant-content"></div></dialog>`);
+  const form=$('#product-form'), modal=$('#variant-dialog'), saveButton=$('#save-product');let uploads=0;
+  function syncMedia(){
+    if(!form.isConnected)return;
+    const safe=url=>/^https:\/\//i.test(url)||/^\/media\/[a-f0-9]{32}\.webp$/.test(url);
+    const preview=(target,urls)=>{$(target).innerHTML=urls.filter(safe).slice(0,8).map((url,i)=>`<img src="${esc(url)}" alt="Preview ${i+1}" loading="lazy">`).join('');};
+    preview('#cover-preview',[form.elements.cover.value.trim()]);preview('#gallery-preview',cleanLines(form.elements.images.value));
+  }
+  form.elements.cover.onchange=syncMedia;form.elements.images.onchange=syncMedia;syncMedia();
+  form.querySelectorAll('[data-upload]').forEach(button=>button.onclick=async()=>{
+    const target=button.dataset.upload, field=$(`#${target}-file`), feedback=$(`#${target}-feedback`), files=[...field.files];
+    if(!files.length){feedback.textContent='Choose a file first.';return;}
+    if(files.some(file=>file.size>2*1024*1024)){feedback.textContent='Each image must be 2 MiB or smaller.';return;}
+    if(target==='gallery'&&files.length+cleanLines(form.elements.images.value).length>8){feedback.textContent='The gallery holds up to eight images.';return;}
+    uploads++;button.disabled=true;field.disabled=true;saveButton.disabled=true;let count=0;
+    try{for(const file of files){feedback.textContent=`Uploading ${count+1} of ${files.length}…`;const {url}=await api('admin/upload',{image:await encodeImage(file)});if(target==='cover')form.elements.cover.value=url;else form.elements.images.value=[...cleanLines(form.elements.images.value),url].join('\n');count++;syncMedia();}field.value='';feedback.textContent=`${count===1?'Image uploaded':`${count} images uploaded`}. Save product to publish.`;}
+    catch(err){feedback.textContent=(count?`${count} uploaded. `:'')+err.message;}
+    finally{uploads--;field.disabled=false;button.disabled=false;saveButton.disabled=uploads>0;}
   });
-  const {url}=await api('admin/upload',{image:data});
-  gallery.value=[gallery.value.trim(),url].filter(Boolean).join('\n');
-  $('#product-photo').value='';
-  $('#admin-message').textContent='Photo uploaded. Save the product to publish it in the gallery.';
+  function drawVariants(){
+    $('#variant-list').innerHTML=variants.length?variants.map((v,i)=>`<div class="editor-variant"><div><strong>${esc(v.label)}</strong><small>${esc(v.sku)} · ${money(v.price)} · ${v.stock} in stock</small></div><div class="actions"><button type="button" data-edit-variant="${i}">Edit</button><button type="button" data-remove-variant="${i}">Remove</button></div></div>`).join(''):'<p class="editor-empty">No variants yet. The base price and stock will be used.</p>';
+    $('#new-variant').disabled=variants.length>=20;
+    $('#variant-list').querySelectorAll('[data-edit-variant]').forEach(b=>b.onclick=()=>wizard(Number(b.dataset.editVariant)));
+    $('#variant-list').querySelectorAll('[data-remove-variant]').forEach(b=>b.onclick=()=>{variants.splice(Number(b.dataset.removeVariant),1);drawVariants();});
+  }
+  function wizard(index=null){
+    const draft=index===null?{label:'',sku:'',price:form.elements.price.value,stock:0,specs:''}:{...variants[index]};
+    let step=0;
+    const steps=[['label','Configuration name','text','e.g. Black / Brown switches',80],['sku','Variant SKU','text','e.g. KB-BLK-BRN',40],['price','Price (PKR)','number','',100000000],['stock','Stock quantity','number','',100000],['specs','Variant-specific specs (optional)','textarea','e.g. Switches: Brown',1000]];
+    function drawStep(){
+      const [name,label,type,hint,limit]=steps[step];
+      $('#variant-title').textContent=index===null?'Add variant':'Edit variant';
+      $('#variant-content').innerHTML=`<form class="stack" id="variant-form"><p class="eyebrow">STEP ${step+1} / ${steps.length}</p><label>${label}${type==='textarea'?`<textarea name="value" maxlength="${limit}" placeholder="${hint}">${esc(draft[name])}</textarea>`:`<input name="value" type="${type}" ${type==='number'?`min="${name==='price'?1:0}" max="${limit}" step="1"`:`maxlength="${limit}"`} placeholder="${hint}" value="${esc(draft[name])}" required>`}</label><p role="status" id="variant-error"></p><div class="editor-actions"><button type="button" id="variant-back">${step?'Previous':'Cancel'}</button><button class="primary">${step===steps.length-1?'Save variant':'Next'}</button></div></form>`;
+      const field=$('#variant-form').elements.value;
+      $('#variant-back').onclick=()=>{if(!step){modal.close();return;}draft[name]=field.value;step--;drawStep();};
+      $('#variant-form').onsubmit=e=>{e.preventDefault();const value=field.value.trim();if(type==='text'&&!value){$('#variant-error').textContent='This field is required.';return;}
+        if(name==='sku'&&(value===form.elements.sku.value.trim()||variants.some((v,i)=>i!==index&&v.sku===value))){$('#variant-error').textContent='Use a different SKU from the base product and other variants.';return;}
+        draft[name]=type==='number'?Number(value):value;
+        if(step<steps.length-1){step++;drawStep();return;}
+        if(index===null)variants.push(draft);else variants[index]=draft;
+        modal.close();drawVariants();$('#new-variant').focus();};
+      if(modal.open)field.focus();
+    }
+    drawStep();modal.showModal();$('#variant-form').elements.value.focus();
+  }
+  $('#close-variant').onclick=()=>modal.close();$('#new-variant').onclick=()=>wizard();drawVariants();
+  $('#admin-back').onclick=run(()=>admin(tabs.products));
+  form.onsubmit=run(async e=>{
+    if(uploads)return;
+    const f=Object.fromEntries(new FormData(e.target));
+    await api('admin/product',{...f,id:p.id||'',price:Number(f.price),stock:Number(f.stock),active:!!f.active,images:cleanLines(f.images),choices:variants});
+    await admin(tabs.products);$('#admin-message').textContent='Product saved.';
+  });
 }
+function encodeImage(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Could not read this image.'));reader.readAsDataURL(file);});}
 async function refreshProducts(){products=await api('products');if(!adminPage&&$('#products'))draw()}
-function route(){const match=location.pathname.match(/^\/products\/([a-f0-9]+)$/);if(match)detail(match[1]);else if(/^#product\/[a-f0-9]+$/.test(location.hash))location.replace(productURL(location.hash.slice(9)));}
+function route(){if(checkoutPath.test(location.pathname))return renderCheckout();const match=location.pathname.match(/^\/products\/([a-f0-9]+)$/);if(match)detail(match[1]);else if(/^#product\/[a-f0-9]+$/.test(location.hash))location.replace(productURL(location.hash.slice(9)));}
 if(adminPage){window.addEventListener('hashchange',run(()=>user?.role==='admin'?admin(currentTab()):adminLogin()));api('me').then(v=>{user=v;return user?.role==='admin'?admin(currentTab()):adminLogin()}).catch(error)}else{
-$('#close').onclick=()=>$('#dialog').close();$('#browse').onclick=()=>$('#catalog').scrollIntoView({behavior:'smooth'});$('#search').onsubmit=e=>{e.preventDefault();$('#suggestions').hidden=true;if(location.pathname.startsWith('/products/')){location.assign('/?q='+encodeURIComponent($('#query').value.trim()));return;}query=$('#query').value.trim();category=categories[0];drawCategories();draw();$('#catalog').scrollIntoView({behavior:'smooth'})};$('#query').oninput=()=>{if($('#products')&&!$('#query').value&&query){query='';draw()}};['#price','#rating','#date','#sort'].forEach(sel=>$(sel).addEventListener('input',draw));$('#account').onclick=run(()=>account());$('#cart').onclick=showBag;window.addEventListener('hashchange',route);const params=new URLSearchParams(location.search);$('#query').value=query=params.get('q')||'';if(categories.includes(params.get('category')))category=params.get('category');wireSearch();$('#clear-filters').onclick=()=>{for(const [id,value] of Object.entries({price:'',rating:'0',date:'',sort:'new'}))$('#'+id).value=value;draw();};updateBag();drawCategories();Promise.all([refreshProducts(),api('me').then(v=>{user=v;sessionLabel()})]).then(route).catch(e=>{$('#result').textContent=e.message});
+$('#close').onclick=()=>$('#dialog').close();$('#browse').onclick=()=>$('#catalog').scrollIntoView({behavior:'smooth'});$('#search').onsubmit=e=>{e.preventDefault();$('#suggestions').hidden=true;if(!$('#products')){location.assign('/?q='+encodeURIComponent($('#query').value.trim()));return;}query=$('#query').value.trim();category=categories[0];drawCategories();draw();$('#catalog').scrollIntoView({behavior:'smooth'})};$('#query').oninput=()=>{if($('#products')&&!$('#query').value&&query){query='';draw()}};['#price','#rating','#date','#sort'].forEach(sel=>$(sel).addEventListener('input',draw));$('#account').onclick=run(()=>account());$('#cart').onclick=showBag;window.addEventListener('hashchange',route);const params=new URLSearchParams(location.search);$('#query').value=query=params.get('q')||'';if(categories.includes(params.get('category')))category=params.get('category');wireSearch();$('#clear-filters').onclick=()=>{for(const [id,value] of Object.entries({price:'',rating:'0',date:'',sort:'new'}))$('#'+id).value=value;draw();};updateBag();drawCategories();Promise.all([refreshProducts(),api('me').then(v=>{user=v;sessionLabel()})]).then(route).catch(e=>{$('#result').textContent=e.message});
 
 }

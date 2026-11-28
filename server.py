@@ -154,7 +154,20 @@ def order_items(state, lines):
     return items
 
 
-def quote(state, lines, codes=None):
+PAYMENT_MODES = {'upfront': 'Upfront', 'emi': 'EMI', 'cod': 'Cash on delivery'}
+PAYMENT_CHANNELS = {'jazzcash':'JazzCash', 'easypaisa':'Easypaisa', 'hbl':'HBL', 'card':'Credit / Debit Card'}
+
+
+def payment_choice(mode, channel):
+    if not isinstance(mode, str) or mode not in PAYMENT_MODES:
+        raise Problem('Select a valid payment option.', 400)
+    if not isinstance(channel, str) or (mode == 'cod' and channel) or (mode != 'cod' and channel not in PAYMENT_CHANNELS):
+        raise Problem('Choose a payment provider for the selected option.', 400)
+    return PAYMENT_MODES[mode] + (f' · {PAYMENT_CHANNELS[channel]}' if channel else '')
+
+
+def quote(state, lines, codes=None, mode='cod', channel=''):
+    payment = payment_choice(mode, channel)
     items = order_items(state, lines)
     subtotal = sum(i['qty'] * i['price'] for i in items)
     if codes is None:
@@ -168,7 +181,9 @@ def quote(state, lines, codes=None):
         raise Problem('One or more coupon codes are invalid.', 400)
     discount = min(subtotal, sum(subtotal * val // 100 if kind == 'percent' else val for kind, val in (COUPONS[c] for c in codes)))
     shipping = 250
-    return dict(items=items, subtotal=subtotal, shipping=shipping, total=subtotal-discount+shipping, coupons=codes, discount=discount)
+    cod_fee = 250 if mode == 'cod' else 0
+    return dict(items=items, subtotal=subtotal, shipping=shipping, cod_fee=cod_fee, total=subtotal-discount+shipping+cod_fee,
+                coupons=codes, discount=discount, payment_mode=mode, payment_channel=channel, payment_label=payment)
 
 
 def profile(data):
@@ -251,7 +266,9 @@ class Handler(SimpleHTTPRequestHandler):
             self.api('GET')
         else:
             path = urlsplit(self.path).path
-            if path in ('/admin', '/admin/'):
+            if path in ('/checkout', '/checkout/'):
+                self.path = '/index.html'
+            elif path in ('/admin', '/admin/'):
                 self.path = '/admin.html'
             elif re.fullmatch(r'/media/[0-9a-f]{32}\.webp', path):
                 image = self.repo.path.with_suffix('.media') / path.rsplit('/', 1)[-1]
@@ -270,7 +287,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self.repo.state['products'].get(pid, {}).get('active'):
                     return self.send_error(404, 'Product not found')
                 self.path = '/index.html'
-            elif path not in ('/','/index.html','/style.css','/app.js','/hero.jpg'):
+            elif path not in ('/','/index.html','/style.css','/app.js','/hero.jpg','/payments/jazzcash.webp','/payments/easypaisa.webp','/payments/hbl.webp','/payments/card.svg'):
                 return self.send_error(404)
             super().do_GET()
 
@@ -343,7 +360,7 @@ class Handler(SimpleHTTPRequestHandler):
             if path in ('/api/quote','/api/order') and user['role']=='customer':
                 lines = data.get('lines')
                 if path.endswith('quote'):
-                    return self.send_json(quote(self.repo.state,lines,data.get('coupons')))
+                    return self.send_json(quote(self.repo.state,lines,data.get('coupons'),data.get('payment_mode','cod'),data.get('payment_channel','')))
                 address = {k:text(data,k,n) for k,n in [('recipient',100),('phone',25),('city',80),('address',250)]}
                 if not re.fullmatch(r'\+?[0-9 ()-]{7,25}',address['phone']) or len(re.sub(r'\D','',address['phone']))<7:
                     raise Problem('Enter a valid phone number.',400)
@@ -352,15 +369,15 @@ class Handler(SimpleHTTPRequestHandler):
                     for o in s['orders'].values():
                         if o['customer']==user['name'] and o['key']==key:
                             return o
-                    q = quote(s,lines,data.get('coupons'))
-                    if q['total'] != data.get('total') or q['items'] != data.get('items'):
+                    q = quote(s,lines,data.get('coupons'),data.get('payment_mode','cod'),data.get('payment_channel',''))
+                    if q['total'] != data.get('total') or q['items'] != data.get('items') or (data.get('payment_label') is not None and q['payment_label'] != data['payment_label']):
                         raise Problem('Bag prices or details changed. Review the updated quote.',409)
                     for i in q['items']:
                         product = s['products'][i['id']]
                         variant = next((v for v in product['choices'] if v['sku']==i['sku']),None)
                         (variant if variant else product)['stock'] -= i['qty']
                     oid = secrets.token_hex(5).upper()
-                    order = dict(q,id=oid,key=key,customer=user['name'],address=address,status='Incoming',created=now(),payment='Demo COD',tracking='',events=[dict(status='Incoming',at=now())])
+                    order = dict(q,id=oid,key=key,customer=user['name'],address=address,status='Incoming',created=now(),payment='Demo · '+q['payment_label'],tracking='',events=[dict(status='Incoming',at=now())])
                     s['orders'][oid]=order
                     return order
                 return self.send_json(self.repo.transaction(place),201)
@@ -419,6 +436,15 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json({'error':'The request could not be completed.'},500)
 
 
+def valid_image(value):
+    if not isinstance(value,str) or len(value)>500:
+        return False
+    if re.fullmatch(r'/media/[0-9a-f]{32}\.webp', value):
+        return True
+    parts = urlsplit(value)
+    return parts.scheme == 'https' and bool(parts.hostname)
+
+
 def save_product(s,d):
     pid = text(d,'id',40,False)
     old = s['products'].get(pid)
@@ -435,13 +461,16 @@ def save_product(s,d):
         raise Problem('Use an HTTPS product reference URL.', 400)
     p['link'] = link
     p.update(description=text(d,'description',3000,False), compatibility=text(d,'compatibility',500,False), box=text(d,'box',1000,False), reviews=old.get('reviews',[]) if old else [])
+    cover = text(d,'cover',500,False) if 'cover' in d else (old or {}).get('cover','')
+    if cover and not valid_image(cover):
+        raise Problem('Product image must be an uploaded image or HTTPS URL.',400)
     images = d.get('images',[])
-    if not isinstance(images,list) or len(images)>8 or any(not isinstance(i,str) or len(i)>500 or not (re.fullmatch(r'/media/[0-9a-f]{32}\.webp', i) or (urlsplit(i).scheme=='https' and urlsplit(i).hostname)) for i in images):
+    if not isinstance(images,list) or len(images)>8 or any(not valid_image(i) for i in images):
         raise Problem('Use up to eight uploaded images or HTTPS image URLs.',400)
     choices = d.get('choices',[])
     if not isinstance(choices,list) or len(choices)>20 or any(not isinstance(v,dict) for v in choices):
         raise Problem('Invalid variants.',400)
-    p.update(images=images, choices=[dict(sku=text(v,'sku',40),label=text(v,'label',80),price=integer(v,'price',1,100000000),stock=integer(v,'stock',0,100000)) for v in choices])
+    p.update(cover=cover, images=images, choices=[dict(sku=text(v,'sku',40),label=text(v,'label',80),price=integer(v,'price',1,100000000),stock=integer(v,'stock',0,100000),specs=text(v,'specs',1000,False)) for v in choices])
     skus = [p['sku'],*(v['sku'] for v in p['choices'])]
     other = {sku for x in s['products'].values() if x['id']!=pid for sku in [x['sku'],*(v['sku'] for v in x['choices'])]}
     if len(set(skus))!=len(skus) or set(skus)&other:

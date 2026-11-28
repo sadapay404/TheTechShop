@@ -70,7 +70,16 @@ class DemoTest(unittest.TestCase):
                     self.assertEqual(buyer('quote',{'lines':lines,'coupons':['WELCOME10','welcome10']})[0],400)
                     _, discounted = buyer('quote',{'lines':lines,'coupons':['welcome10','TECH500']})
                     self.assertEqual(discounted['discount'],p['price']//10 + 500)
-                    self.assertEqual(discounted['total'],p['price']-discounted['discount']+250)
+                    self.assertEqual(discounted['total'],p['price']-discounted['discount']+500)
+                    self.assertEqual(discounted['cod_fee'],250)
+                    for mode in ('upfront','emi'):
+                        for provider in ('jazzcash','easypaisa','hbl','card'):
+                            code, prepaid = buyer('quote',{'lines':lines,'payment_mode':mode,'payment_channel':provider})
+                            self.assertEqual(code,200)
+                            self.assertEqual(prepaid['cod_fee'],0)
+                            self.assertEqual(prepaid['total'],p['price']+250)
+                    self.assertEqual(buyer('quote',{'lines':lines,'payment_mode':'emi','payment_channel':''})[0],400)
+                    self.assertEqual(buyer('quote',{'lines':lines,'payment_mode':'cod','payment_channel':'hbl'})[0],400)
                     _, quote = buyer('quote',{'lines':lines})
                     payload = {**quote,'lines':lines,'key':'test-order','recipient':'Test','phone':'03001234567','city':'Lahore','address':'Test street'}
                     self.assertEqual(buyer('order',{**payload,'total':1})[0],409)
@@ -85,15 +94,17 @@ class DemoTest(unittest.TestCase):
                     second = buyer('order',{**payload,'key':'test-cancellation'})[1]
                     self.assertEqual(admin('admin/status',{'id':second['id'],'status':'Cancelled'})[0],200)
                     self.assertEqual(anonymous('products')[1][0]['stock'],p['stock']-1)
-                    for route, marker in (('/admin', b'id="admin-page"'), (f'/products/{p["id"]}', b'id="catalog"')):
+                    for route, marker in (('/admin', b'id="admin-page"'), ('/checkout', b'id="catalog"'), (f'/products/{p["id"]}', b'id="catalog"')):
                         with build_opener().open(base+route, timeout=3) as response:
                             self.assertIn(marker, response.read())
                     reference = 'https://example.com/specifications'
                     gallery = ['https://example.com/photo.jpg']
                     self.assertEqual(admin('admin/product',{**p,'link':'http://example.com'})[0],400)
-                    self.assertEqual(admin('admin/product',{**p,'link':reference,'images':gallery,'description':'Demo description','compatibility':'PC and laptop','box':'Keyboard'})[0],200)
+                    self.assertEqual(admin('admin/product',{**p,'link':reference,'images':gallery,'description':'Demo description','compatibility':'PC and laptop','box':'Keyboard','cover':'https://example.com/cover.jpg','choices':[{'sku':'TEST-V1','label':'Black','price':13000,'stock':3,'specs':'Finish: Matte'}]})[0],200)
                     saved = anonymous('products')[1][0]
                     self.assertEqual((saved['link'],saved['images']),(reference,gallery))
+                    self.assertEqual(saved['cover'],'https://example.com/cover.jpg')
+                    self.assertEqual(saved['choices'][0]['specs'],'Finish: Matte')
                     self.assertEqual(saved['description'],'Demo description')
                     self.assertEqual(saved['compatibility'],'PC and laptop')
                     self.assertEqual(saved['box'],'Keyboard')

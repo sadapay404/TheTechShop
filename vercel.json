@@ -9,6 +9,10 @@
   },
   "rewrites": [
     {
+      "source": "/checkout",
+      "destination": "/index.html"
+    },
+    {
       "source": "/admin",
       "destination": "/admin.html"
     },

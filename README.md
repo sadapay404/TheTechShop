@@ -39,7 +39,12 @@ The integration test uses a temporary data file and checks role enforcement, sig
 
 ## Hosted demo
 
-The local HTTP server and file repository are not a Vercel deployment target. An interactive hosted demo requires durable shared storage for catalog changes and orders, hosted session handling, and restricted access. Do not publish a mutable dashboard protected only by the demo credentials.
+The Vercel build serves the storefront and admin UI as static files and uses a Python function backed by PostgreSQL. Configure a **protected Preview** (Vercel Authentication) with these Preview environment variables:
+
+- `DATABASE_URL`: the provider's pooled PostgreSQL URL with TLS enabled. Use a dedicated demo database and a database role allowed to create tables in its default schema.
+- `DEMO_ADMIN_PASSWORD`: a new randomly generated password, 16–128 characters, with no leading or trailing whitespace. The hosted `admin` user does not accept the local `admin` password.
+
+The first request initializes the demo table and creates the 10 starter products if the database is empty. It does not copy local JSON data. Updates and sessions persist across function instances and redeployments. The repository locks the demo state row for mutations, making this suitable for a small protected demo, not a production-scale store. The hosted backend refuses to run in the production environment.
 
 ## Before a real launch
 

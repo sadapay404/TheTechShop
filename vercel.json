@@ -1,0 +1,64 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "public/index.html"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/admin",
+      "destination": "/admin.html"
+    },
+    {
+      "source": "/products/:id",
+      "destination": "/api/index?product_id=:id"
+    },
+    {
+      "source": "/api/products",
+      "destination": "/api/index?techshop_route=products"
+    },
+    {
+      "source": "/api/me",
+      "destination": "/api/index?techshop_route=me"
+    },
+    {
+      "source": "/api/orders",
+      "destination": "/api/index?techshop_route=orders"
+    },
+    {
+      "source": "/api/admin",
+      "destination": "/api/index?techshop_route=admin"
+    },
+    {
+      "source": "/api/login",
+      "destination": "/api/index?techshop_route=login"
+    },
+    {
+      "source": "/api/signup",
+      "destination": "/api/index?techshop_route=signup"
+    },
+    {
+      "source": "/api/logout",
+      "destination": "/api/index?techshop_route=logout"
+    },
+    {
+      "source": "/api/quote",
+      "destination": "/api/index?techshop_route=quote"
+    },
+    {
+      "source": "/api/order",
+      "destination": "/api/index?techshop_route=order"
+    },
+    {
+      "source": "/api/admin/status",
+      "destination": "/api/index?techshop_route=admin/status"
+    },
+    {
+      "source": "/api/admin/product",
+      "destination": "/api/index?techshop_route=admin/product"
+    }
+  ]
+}

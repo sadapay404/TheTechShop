@@ -1,0 +1,33 @@
+"""Transactional PostgreSQL repository for the protected demo."""
+import psycopg
+from psycopg.types.json import Jsonb
+
+from server import seed
+
+
+class PostgresRepository:
+    def __init__(self, url):
+        self.url = url
+        with self.connect() as conn:
+            # Serialize bootstrap across cold function instances.
+            conn.execute('SELECT pg_advisory_xact_lock(641929803)')
+            conn.execute('''CREATE TABLE IF NOT EXISTS techshop_demo_state (
+                id integer PRIMARY KEY CHECK (id = 1), payload jsonb NOT NULL
+            )''')
+            conn.execute('INSERT INTO techshop_demo_state VALUES (1, %s) ON CONFLICT DO NOTHING', (Jsonb(seed()),))
+
+    def connect(self):
+        # A provider-supplied pooler can route each transaction to a different backend.
+        return psycopg.connect(self.url, connect_timeout=15, prepare_threshold=None)
+
+    @property
+    def state(self):
+        with self.connect() as conn:
+            return conn.execute('SELECT payload FROM techshop_demo_state WHERE id = 1').fetchone()[0]
+
+    def transaction(self, operation):
+        with self.connect() as conn:
+            draft = conn.execute('SELECT payload FROM techshop_demo_state WHERE id = 1 FOR UPDATE').fetchone()[0]
+            result = operation(draft)
+            conn.execute('UPDATE techshop_demo_state SET payload = %s WHERE id = 1', (Jsonb(draft),))
+            return result

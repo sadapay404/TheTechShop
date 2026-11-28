@@ -47,7 +47,10 @@ class Problem(Exception):
     pass
 
 class Auth:
-    def __init__(self):
+    def __init__(self, repository, admin_password='admin', persistent=False):
+        self.repo = repository
+        self.admin_password = admin_password
+        self.persistent = persistent
         self.sessions = {}
         self.lock = threading.Lock()
 
@@ -56,15 +59,29 @@ class Auth:
         return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()
 
     def login(self, username, password):
-        if username in ('admin', 'user') and hmac.compare_digest(password.encode(), username.encode()):
-            return 'admin' if username == 'admin' else 'customer'
-        record = repo.state['users'].get(username)
+        if username == 'admin' and hmac.compare_digest(password.encode(), self.admin_password.encode()):
+            return 'admin'
+        if username == 'user' and hmac.compare_digest(password.encode(), b'user'):
+            return 'customer'
+        record = self.repo.state['users'].get(username)
         if record and hmac.compare_digest(record['digest'], self.digest(password, record['salt'])):
             return 'customer'
         raise Problem('Incorrect username or password.', 401)
 
+    @staticmethod
+    def key(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
     def issue(self, user):
         token = secrets.token_urlsafe(32)
+        if self.persistent:
+            def save(state):
+                now = time.time()
+                sessions = state.get('sessions', {})
+                state['sessions'] = {k:v for k,v in sessions.items() if v[1] > now}
+                state['sessions'][self.key(token)] = (user, now + 28800)
+            self.repo.transaction(save)
+            return token
         with self.lock:
             now = time.time()
             self.sessions = {k:v for k,v in self.sessions.items() if v[1] > now}
@@ -72,9 +89,23 @@ class Auth:
         return token
 
     def lookup(self, token):
+        if not token:
+            return None
+        if self.persistent:
+            entry = self.repo.state.get('sessions', {}).get(self.key(token))
+            return entry[0] if entry and entry[1] > time.time() else None
         with self.lock:
             entry = self.sessions.get(token)
             return entry[0] if entry and entry[1] > time.time() else None
+
+    def revoke(self, token):
+        if not token:
+            return
+        if self.persistent:
+            self.repo.transaction(lambda state: state.get('sessions', {}).pop(self.key(token), None))
+        else:
+            with self.lock:
+                self.sessions.pop(token, None)
 
 
 def text(data, key, limit, required=True):
@@ -124,6 +155,8 @@ def quote(state, lines):
     return dict(items=items, subtotal=subtotal, shipping=shipping, total=subtotal+shipping)
 
 class Handler(SimpleHTTPRequestHandler):
+    hosted = False
+
     def send_json(self, value, status=200, cookie=None):
         body = json.dumps(value).encode()
         self.send_response(status)
@@ -132,7 +165,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('Cache-Control','no-store')
         if cookie is not None:
             embedded = PREVIEW_ORIGIN and self.headers.get('Origin') == PREVIEW_ORIGIN
-            policy = 'SameSite=None; Secure; Partitioned' if embedded else 'SameSite=Strict'
+            policy = 'SameSite=None; Secure; Partitioned' if embedded else 'SameSite=Strict' + ('; Secure' if self.hosted else '')
             self.send_header('Set-Cookie', f'tts={cookie}; Path=/; HttpOnly; {policy}; Max-Age={28800 if cookie else 0}')
         self.end_headers()
         self.wfile.write(body)
@@ -146,7 +179,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.path = '/admin.html'
             elif re.fullmatch(r'/products/[a-f0-9]+', path):
                 pid = path.rsplit('/', 1)[-1]
-                if not repo.state['products'].get(pid, {}).get('active'):
+                if not self.repo.state['products'].get(pid, {}).get('active'):
                     return self.send_error(404, 'Product not found')
                 self.path = '/index.html'
             elif path not in ('/','/index.html','/style.css','/app.js','/hero.jpg'):
@@ -161,16 +194,16 @@ class Handler(SimpleHTTPRequestHandler):
             path = urlsplit(self.path).path
             cookies = SimpleCookie(self.headers.get('Cookie',''))
             token = cookies['tts'].value if 'tts' in cookies else ''
-            user = auth.lookup(token)
+            user = self.auth.lookup(token)
             if method == 'GET':
                 if path == '/api/products':
-                    return self.send_json([p for p in repo.state['products'].values() if p['active']])
+                    return self.send_json([p for p in self.repo.state['products'].values() if p['active']])
                 if path == '/api/me':
                     return self.send_json(user)
                 if path == '/api/orders' and user:
-                    return self.send_json([o for o in reversed(list(repo.state['orders'].values())) if o['customer']==user['name']])
+                    return self.send_json([o for o in reversed(list(self.repo.state['orders'].values())) if o['customer']==user['name']])
                 if path == '/api/admin' and user and user['role']=='admin':
-                    snapshot = repo.state
+                    snapshot = self.repo.state
                     return self.send_json(dict(orders=list(reversed(snapshot['orders'].values())),products=list(snapshot['products'].values()),states=STATES))
                 raise Problem('Not found or not authorized.',404)
             origin = self.headers.get('Origin')
@@ -189,27 +222,26 @@ class Handler(SimpleHTTPRequestHandler):
                     if not re.fullmatch(r'[a-z0-9_.-]{3,40}',name) or len(password)<8:
                         raise Problem('Use a 3–40 character username and a password of at least 8 characters.',400)
                     salt = secrets.token_hex(16)
-                    digest = auth.digest(password,salt)
+                    digest = self.auth.digest(password,salt)
                     def create(s):
                         if name in ('admin','user') or name in s['users']:
                             raise Problem('Username is already taken.',409)
                         s['users'][name] = dict(salt=salt,digest=digest)
-                    repo.transaction(create)
+                    self.repo.transaction(create)
                     role = 'customer'
                 else:
-                    role = auth.login(name,password)
+                    role = self.auth.login(name,password)
                 identity = dict(name=name,role=role)
-                return self.send_json(identity,cookie=auth.issue(identity))
+                return self.send_json(identity,cookie=self.auth.issue(identity))
             if path == '/api/logout':
-                with auth.lock:
-                    auth.sessions.pop(token,None)
+                self.auth.revoke(token)
                 return self.send_json({},cookie='')
             if not user:
                 raise Problem('Sign in to continue.',401)
             if path in ('/api/quote','/api/order') and user['role']=='customer':
                 lines = data.get('lines')
                 if path.endswith('quote'):
-                    return self.send_json(quote(repo.state,lines))
+                    return self.send_json(quote(self.repo.state,lines))
                 address = {k:text(data,k,n) for k,n in [('recipient',100),('phone',25),('city',80),('address',250)]}
                 if not re.fullmatch(r'\+?[0-9 ()-]{7,25}',address['phone']) or len(re.sub(r'\D','',address['phone']))<7:
                     raise Problem('Enter a valid phone number.',400)
@@ -229,7 +261,7 @@ class Handler(SimpleHTTPRequestHandler):
                     order = dict(q,id=oid,key=key,customer=user['name'],address=address,status='Incoming',created=now(),payment='Demo COD',tracking='',events=[dict(status='Incoming',at=now())])
                     s['orders'][oid]=order
                     return order
-                return self.send_json(repo.transaction(place),201)
+                return self.send_json(self.repo.transaction(place),201)
             if user['role']!='admin':
                 raise Problem('Admin access required.',403)
             if path == '/api/admin/status':
@@ -249,9 +281,9 @@ class Handler(SimpleHTTPRequestHandler):
                     o.update(status=status,tracking=tracking or o['tracking'])
                     o['events'].append(dict(status=status,at=now()))
                     return o
-                return self.send_json(repo.transaction(transition))
+                return self.send_json(self.repo.transaction(transition))
             if path == '/api/admin/product':
-                return self.send_json(repo.transaction(lambda s: save_product(s,data)))
+                return self.send_json(self.repo.transaction(lambda s: save_product(s,data)))
             raise Problem('Not found.',404)
         except Problem as e:
             self.send_json({'error':e.args[0]},e.args[1])
@@ -259,7 +291,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_json({'error':'Invalid request data.'},400)
         except Exception:
             import traceback
-            traceback.print_exc()
+            if not self.hosted:
+                traceback.print_exc()
             self.send_json({'error':'The request could not be completed.'},500)
 
 
@@ -298,6 +331,6 @@ def save_product(s,d):
 if __name__ == '__main__':
     if os.environ.get('TECHSHOP_MODE') != 'demo':
         raise SystemExit('This build is demo-only. Set TECHSHOP_MODE=demo to run it.')
-    repo = Repository(Path(os.environ.get('TECHSHOP_DATA',ROOT/'.demo-data.json')))
-    auth = Auth()
+    Handler.repo = Repository(Path(os.environ.get('TECHSHOP_DATA',ROOT/'.demo-data.json')))
+    Handler.auth = Auth(Handler.repo)
     ThreadingHTTPServer((os.environ.get('TECHSHOP_HOST', '127.0.0.1'),int(os.environ.get('PORT',8000))),partial(Handler,directory=str(ROOT/'public'))).serve_forever()

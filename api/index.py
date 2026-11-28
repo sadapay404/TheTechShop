@@ -3,19 +3,54 @@ import os
 from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit
 
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+
 from hosted_store import PostgresRepository
 from server import Auth, Handler, Problem, ROOT
+
+
+class SetupError(Exception):
+    """Only contains a non-sensitive diagnostic code and an actionable message."""
+
+
+def database_diagnostic(error):
+    state = getattr(error, 'sqlstate', None)
+    # libpq sometimes omits SQLSTATE on connection failure. Match known phrases,
+    # but never send the original diagnostic (it can contain connection details).
+    detail = str(error).lower()
+    if state == '42501' or 'permission denied' in detail:
+        return 'DB_PERMISSIONS', 'PostgreSQL connected, but the role cannot initialize or access the demo table.'
+    if state == '3D000' or ('database' in detail and 'does not exist' in detail):
+        return 'DB_NAME', 'PostgreSQL could not find the database. Copy a fresh connection URL from Layerbase.'
+    if state in ('28000', '28P01') or any(term in detail for term in ('authentication failed', 'password failed', 'wrong password', 'password supplied', 'no pg_hba.conf entry', 'tenant or user not found', 'invalid credentials')):
+        return 'DB_AUTH', 'Layerbase rejected the connection. Check the pooled URL and database role, then redeploy.'
+    if any(term in detail for term in ('ssl', 'certificate', 'tls')):
+        return 'DB_TLS', 'The PostgreSQL TLS connection failed. Use the Layerbase URL with its original TLS settings.'
+    if isinstance(error, psycopg.OperationalError):
+        return 'DB_UNREACHABLE', 'Could not reach Layerbase PostgreSQL. Wake or restore the database and verify the pooled endpoint.'
+    return 'DB_INIT', 'PostgreSQL initialization failed. Check the database role and whether the demo table can be created.'
 
 
 @lru_cache(maxsize=1)
 def services():
     if os.environ.get('VERCEL_ENV') != 'preview':
-        raise ValueError('Hosted demo only runs in Preview.')
-    url = os.environ.get('DATABASE_URL', '')
+        raise SetupError('PREVIEW_ONLY', 'Open a Vercel Preview deployment and enable automatic exposure of Vercel System Environment Variables.')
+    url = os.environ.get('DATABASE_URL', '').strip()
+    if not url:
+        raise SetupError('DATABASE_URL_MISSING', 'DATABASE_URL is missing from this deployment. Set it for Preview and redeploy.')
+    try:
+        if not url.startswith(('postgresql://', 'postgres://')) or not conninfo_to_dict(url).get('host'):
+            raise ValueError
+    except (ValueError, psycopg.Error):
+        raise SetupError('DATABASE_URL_INVALID', 'DATABASE_URL must be the full PostgreSQL connection URL from Layerbase.') from None
     password = os.environ.get('DEMO_ADMIN_PASSWORD', '')
-    if not url or not 16 <= len(password) <= 128 or password != password.strip():
-        raise ValueError('Preview configuration missing or invalid.')
-    repository = PostgresRepository(url)
+    if not 16 <= len(password) <= 128 or password != password.strip():
+        raise SetupError('ADMIN_PASSWORD_INVALID', 'DEMO_ADMIN_PASSWORD must be set for Preview and contain 16–128 characters without surrounding whitespace. Redeploy after saving.')
+    try:
+        repository = PostgresRepository(url)
+    except psycopg.Error as error:
+        raise SetupError(*database_diagnostic(error)) from None
     return repository, Auth(repository, admin_password=password, persistent=True)
 
 
@@ -25,9 +60,13 @@ class handler(Handler):
     def dispatch(self, method):
         try:
             self.repo, self.auth = services()
+        except SetupError as error:
+            code, message = error.args
+            print(f'TheTechShop preview startup: {code}', flush=True)
+            return self.send_json({'error': f'{code}: {message}'}, 503)
         except Exception:
-            # Do not reveal provider details or credentials in responses or logs.
-            return self.send_json({'error': 'Hosted demo storage or configuration is unavailable.'}, 503)
+            print('TheTechShop preview startup: UNEXPECTED_STARTUP', flush=True)
+            return self.send_json({'error': 'UNEXPECTED_STARTUP: The hosted demo could not initialize.'}, 503)
         query = parse_qs(urlsplit(self.path).query)
         if method == 'GET' and 'media_id' in query:
             from media_store import read

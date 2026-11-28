@@ -41,6 +41,9 @@ class DemoTest(unittest.TestCase):
                     else:
                         self.fail('Demo server did not start')
                     self.assertEqual(len(products),10)
+                    with build_opener().open(base+products[0]['cover'], timeout=3) as response:
+                        self.assertEqual(response.headers.get_content_type(), 'image/webp')
+                        self.assertEqual(response.read(4), b'RIFF')
                     p = products[0]
                     lines = [{'id':p['id'],'sku':p['sku'],'qty':1}]
                     self.assertEqual(anonymous('quote',{'lines':lines})[0],401)

@@ -61,3 +61,20 @@ Keep the role and order rules on the server. Replace the single-process file rep
 ### Payment marks
 
 Checkout uses payment brand marks for identification only: [JazzCash via dLocal](https://www.dlocal.com/payment-method/jazzcash-payment/), [Easypaisa via Seeklogo](https://seeklogo.com/vector-logo/343017/easypaisa), and [HBL via HBL](https://www.hbl.com/about-us/our-brand). The card symbol is generic. The marks do not imply a live merchant integration.
+
+### Demo catalog photography
+
+The 10 starter SKUs include a cover and two alternate views, served as local WebP assets. Existing catalogs fill missing image slots once, without replacing saved photos or modifying products that no longer match the seed SKU and name. Some generic listings use a representative model. Replace references with licensed, inventory-matched photos before a public launch.
+
+| SKU | Reference model and image sources |
+| --- | --- |
+| TTS-001 | Cosmic Byte Arcturus 75 black/red — [Vishal Peripherals](https://vishalperipherals.com/products/cosmic-byte-arcturus-75-tri-mode-gasket-mechanical-keyboard-black-red), [Solanki Enterprises](https://solankienterprises.com/shop/peripherals/input-devices/keyboards/cosmic-byte-arcturus-75-tri-mode-mechanical-rgb-wireless-gaming-keyboard-black-red/) |
+| TTS-002 | AOC 24G2Z — [AOC](https://id.aoc.com/product/24G2Z), [The IT Depot](https://www.theitdepot.com/aoc_23.8_inch_240hz_gaming_monitor_24g2z) |
+| TTS-003 | White Sony DualSense — [PlayStation Direct](https://direct.playstation.com/en-us/buy-accessories/dualsense-wireless-controller-white-for-ps5-pc-mac-mobile), [Newegg](https://newegg.com/p/N82E16879261873), [Killscreen](https://www.killscreen.io/product/white-ps5-dualsense-controller/) |
+| TTS-004 | Razer DeathAdder Essential — [Amazon](https://www.amazon.com/dp/B094PS5RZQ), [CDW](https://cdw.com/product/razer-deathadder-essential-mouse-usb-black/8062007), [Gaming Center](https://gamingcenter.ly/product/razer-deathadder-essential-black-mouse) |
+| TTS-005 | Logitech C920 — [Logitech](https://www.logitech.com/en-eu/products/webcams/c920-pro-hd-webcam.html), [eBay](https://ebay.com/itm/198699277828) |
+| TTS-006 | Keychron K6 — [Keychron](https://www.keychron.com/products/keychron-k6-wireless-mechanical-keyboard) |
+| TTS-007 | Logitech G213 — [Maingear](https://maingear.com/products/logitech-g213-prodigy-gaming-keyboard), [Newegg](https://www.newegg.com/p/0GA-0001-00Y31) |
+| TTS-008 | Keychron C1 — [Keychron](https://www.keychron.com/products/keychron-c1-wired-mechanical-keyboard) |
+| TTS-009 | Dell S2722DGM — [Walmart](https://www.walmart.com/ip/DELL-S2722DGM-27-Curved-Gaming-Monitor-QHD-2560x1440-Black/353455013), [Amazon](https://www.amazon.com/dp/B0BNLJ37RP) |
+| TTS-010 | Dell P2422H — [Amazon](https://www.amazon.com/dp/B09J1R4J7B), [eBay](https://www.ebay.com/itm/277581463760) |

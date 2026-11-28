@@ -22,14 +22,42 @@ CATEGORIES = ['Keyboards', 'Monitors', 'Controllers', 'Mice', 'Webcams', 'Audio'
 SEED = [
 ('Cosmic Byte 75% Mechanical Keyboard','Keyboards',11900,'75% layout | Mechanical switches'),('240Hz Gaming Monitor','Monitors',68900,'240 Hz | Full HD'),('DualSense Wireless Controller','Controllers',21900,'Wireless | PS5'),('Razer DeathAdder Essential','Mice',6990,'Wired USB | Optical sensor'),('1080p USB Webcam','Webcams',6500,'1080p | USB'),('Compact 65% Keyboard','Keyboards',9700,'65% layout | USB'),('Full-size Gaming Keyboard','Keyboards',8400,'Full size | USB'),('Tenkeyless Mechanical Keyboard','Keyboards',12500,'TKL layout | Mechanical switches'),('27-inch QHD Monitor','Monitors',82500,'27 inches | 2560 × 1440'),('24-inch IPS Monitor','Monitors',32500,'24 inches | IPS')]
 
+CATALOG_ASSET = re.compile(r'/catalog/tts-(?:00[1-9]|010)/(?:cover|gallery-[12])\.webp')
+
+
+def add_catalog_images(state):
+    """Backfill the demo catalog once; never overwrite a saved photograph."""
+    if state.get('catalog_images_version', 0) >= 1:
+        return
+    for i, (name, *_rest) in enumerate(SEED, 1):
+        p = state['products'].get(str(i))
+        sku = f'TTS-{i:03}'
+        if not p or p['sku'] != sku or p['name'] != name:
+            continue
+        folder = '/catalog/' + sku.lower()
+        if not p.get('cover'):
+            p['cover'] = folder + '/cover.webp'
+        gallery = p.setdefault('images', [])
+        for shot in ('gallery-1', 'gallery-2'):
+            url = f'{folder}/{shot}.webp'
+            if len(gallery) < 2 and url not in gallery and url != p['cover']:
+                gallery.append(url)
+    state['catalog_images_version'] = 1
+
+
 def seed():
-    return {'users': {}, 'orders': {}, 'products': {str(i): dict(id=str(i), name=n, category=c, price=p, specs=s.replace(' | ', '\n'), brand=n.split()[0] if i in (1,3,4) else 'Generic', launch=f'2026-11-{28-i:02}', sku=f'TTS-{i:03}', stock=0 if i == 5 else (i*3)%15+2, rating=round(4.1+(i%9)*.1,1), active=True, images=[], choices=[]) for i,(n,c,p,s) in enumerate(SEED,1)}}
+    state = {'users': {}, 'orders': {}, 'products': {str(i): dict(id=str(i), name=n, category=c, price=p, specs=s.replace(' | ', '\n'), brand=n.split()[0] if i in (1,3,4) else 'Generic', launch=f'2026-11-{28-i:02}', sku=f'TTS-{i:03}', stock=0 if i == 5 else (i*3)%15+2, rating=round(4.1+(i%9)*.1,1), active=True, images=[], choices=[]) for i,(n,c,p,s) in enumerate(SEED,1)}}
+    add_catalog_images(state)
+    return state
+
 
 class Repository:
     def __init__(self, path):
         self.path = path
         self.lock = threading.RLock()
         self.state = json.loads(path.read_text()) if path.exists() else seed()
+        if self.state.get('catalog_images_version', 0) < 1:
+            self.transaction(add_catalog_images)
 
     def transaction(self, operation):
         with self.lock:
@@ -287,7 +315,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self.repo.state['products'].get(pid, {}).get('active'):
                     return self.send_error(404, 'Product not found')
                 self.path = '/index.html'
-            elif path not in ('/','/index.html','/style.css','/app.js','/hero.jpg','/payments/jazzcash.webp','/payments/easypaisa.webp','/payments/hbl.webp','/payments/card.svg'):
+            elif not CATALOG_ASSET.fullmatch(path) and path not in ('/','/index.html','/style.css','/app.js','/hero.jpg','/payments/jazzcash.webp','/payments/easypaisa.webp','/payments/hbl.webp','/payments/card.svg'):
                 return self.send_error(404)
             super().do_GET()
 
@@ -439,7 +467,7 @@ class Handler(SimpleHTTPRequestHandler):
 def valid_image(value):
     if not isinstance(value,str) or len(value)>500:
         return False
-    if re.fullmatch(r'/media/[0-9a-f]{32}\.webp', value):
+    if CATALOG_ASSET.fullmatch(value) or re.fullmatch(r'/media/[0-9a-f]{32}\.webp', value):
         return True
     parts = urlsplit(value)
     return parts.scheme == 'https' and bool(parts.hostname)

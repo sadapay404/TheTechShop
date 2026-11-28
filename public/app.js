@@ -16,7 +16,7 @@ const productURL=id=>`/products/${encodeURIComponent(id)}`;
 const priceOf=p=>Math.min(...options(p).map(v=>v.price));
 const stockOf=p=>options(p).reduce((n,v)=>n+v.stock,0);
 function drawCategories(){ $('#categories').innerHTML=categories.map(c=>`<button class="${category===c?'active':''}" aria-pressed="${category===c}">${esc(c)}</button>`).join('');$('#categories').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{category=categories[i];if(!$('#products')){location.assign('/?category='+encodeURIComponent(category));return;}drawCategories();draw();$('#catalog').scrollIntoView({behavior:'smooth'})})}
-function artwork(p, photo=p.cover??p.images[0]){return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[categories.indexOf(p.category)]}</svg>${photo?`<img src="${esc(photo)}" alt="" loading="lazy">`:''}`}
+function artwork(p, photo=p.cover??p.images[0], alt=''){return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[categories.indexOf(p.category)]}</svg>${photo?`<img src="${esc(photo)}" alt="${esc(alt)}" loading="lazy">`:''}`}
 function distance(a,b){let row=Array.from({length:b.length+1},(_,i)=>i);for(const [i,c] of [...a].entries()){const next=[i+1];for(const [j,d] of [...b].entries())next.push(Math.min(row[j+1]+1,next[j]+1,row[j]+(c!==d)));row=next}return row[b.length]}
 function searchSuggestions(){
   const input=$('#query'), list=$('#suggestions'), value=input.value.trim().toLowerCase();
@@ -76,11 +76,12 @@ function detail(id){
   document.title=(p?.name||'Product unavailable')+' — TheTechShop';
   if(!p){root.innerHTML='<section class="product-page"><a href="/">← Back to catalog</a><h1>Product unavailable</h1><p>This product is no longer listed.</p></section>';return;}
   const gallery=p.images.length?p.images:(p.cover?[p.cover]:[]);
+  const referencePhotos=[p.cover,...gallery].some(url=>url?.startsWith('/catalog/'));
   const variants=options(p), initial=Math.max(0,variants.findIndex(v=>v.stock>0)), reviews=p.reviews||[], demo=demoDetails[p.category]||['Check the connection requirements for your device.','Product\nQuick-start guide'];
   root.innerHTML=`<section class="product-page">
     <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Store</a><span>›</span><a href="/?category=${encodeURIComponent(p.category)}">${esc(p.category)}</a></nav>
-    <div class="product-layout"><div class="product-gallery"><div id="product-image" class="picture">${artwork(p,gallery[0]||'')}</div>
-    ${gallery.length>1?`<div class="gallery gallery-thumbs">${gallery.map((src,i)=>`<button type="button" data-photo="${i}" aria-label="Show photo ${i+1}" aria-pressed="${!i}"><img src="${esc(src)}" alt=""></button>`).join('')}</div>`:''}</div>
+    <div class="product-layout"><div class="product-gallery"><div id="product-image" class="picture">${artwork(p,gallery[0]||'',p.name+' — photo 1')}</div>
+    ${gallery.length>1?`<div class="gallery gallery-thumbs">${gallery.map((src,i)=>`<button type="button" data-photo="${i}" aria-label="Show photo ${i+1}" aria-pressed="${!i}"><img src="${esc(src)}" alt=""></button>`).join('')}</div>`:''}${referencePhotos?'<small class="catalog-photo-note">Reference product photography for this demo.</small>':''}</div>
     <div class="product-buy"><div class="eyebrow">${esc(p.category)} / ${esc(p.brand)}</div><h1>${esc(p.name)}</h1>
     <a href="#reviews" class="review-link">${reviews.length?`★ ${p.rating} · ${reviews.length} ${reviews.length===1?'review':'reviews'}`:'Read or write a review ↘'}</a>
     <strong class="product-price" id="variant-price"></strong><p class="variant-stock" id="availability" role="status"></p>
@@ -226,7 +227,7 @@ function editor(p={}){
   const form=$('#product-form'), modal=$('#variant-dialog'), saveButton=$('#save-product');let uploads=0;
   function syncMedia(){
     if(!form.isConnected)return;
-    const safe=url=>/^https:\/\//i.test(url)||/^\/media\/[a-f0-9]{32}\.webp$/.test(url);
+    const safe=url=>/^https:\/\//i.test(url)||/^\/catalog\/tts-(?:00[1-9]|010)\/(?:cover|gallery-[12])\.webp$/.test(url)||/^\/media\/[a-f0-9]{32}\.webp$/.test(url);
     const preview=(target,urls)=>{$(target).innerHTML=urls.filter(safe).slice(0,8).map((url,i)=>`<img src="${esc(url)}" alt="Preview ${i+1}" loading="lazy">`).join('');};
     preview('#cover-preview',[form.elements.cover.value.trim()]);preview('#gallery-preview',cleanLines(form.elements.images.value));
   }

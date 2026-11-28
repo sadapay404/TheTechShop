@@ -3,7 +3,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb
 
-from server import seed
+from server import add_catalog_images, seed
 
 
 class PostgresRepository:
@@ -19,6 +19,11 @@ class PostgresRepository:
                 id integer PRIMARY KEY CHECK (id = 1), payload jsonb NOT NULL
             )''')
             conn.execute('INSERT INTO techshop_demo_state VALUES (1, %s) ON CONFLICT DO NOTHING', (Jsonb(seed()),))
+            legacy = conn.execute("SELECT payload FROM techshop_demo_state WHERE id = 1 AND payload->>'catalog_images_version' IS NULL FOR UPDATE").fetchone()
+            if legacy:
+                state = legacy[0]
+                add_catalog_images(state)
+                conn.execute('UPDATE techshop_demo_state SET payload = %s WHERE id = 1', (Jsonb(state),))
 
     def connect(self):
         # A provider-supplied pooler can route each transaction to a different backend.

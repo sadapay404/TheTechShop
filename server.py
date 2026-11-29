@@ -333,7 +333,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self.repo.state['products'].get(pid, {}).get('active'):
                     return self.send_error(404, 'Product not found')
                 self.path = '/index.html'
-            elif not CATALOG_ASSET.fullmatch(path) and path not in ('/','/index.html','/style.css','/app.js','/hero.jpg','/payments/jazzcash.webp','/payments/easypaisa.webp','/payments/hbl.webp','/payments/card.svg'):
+            elif not CATALOG_ASSET.fullmatch(path) and path not in ('/','/index.html','/style.css','/app.js','/hero.jpg','/favicon.svg','/payments/jazzcash.webp','/payments/easypaisa.webp','/payments/hbl.webp','/payments/card.svg'):
                 return self.send_error(404)
             super().do_GET()
 

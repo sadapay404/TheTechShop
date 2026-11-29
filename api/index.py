@@ -7,7 +7,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
 from hosted_store import PostgresRepository
-from server import Auth, Handler, Problem, ROOT
+from server import Auth, Handler, Problem, ROOT, seed
 
 
 class SetupError(Exception):
@@ -59,7 +59,28 @@ def services():
 class handler(Handler):
     hosted = True
 
+    def showcase(self, method):
+        query = parse_qs(urlsplit(self.path).query)
+        route = query.get('techshop_route', [''])[0]
+        if method != 'GET':
+            return self.send_json({'error': 'Accounts and orders are unavailable on this storefront.'}, 403)
+        if route == 'me':
+            return self.send_json({'role': 'showcase'})
+        products = seed()['products']
+        if route == 'products':
+            return self.send_json([p for p in products.values() if p['active']])
+        if not products.get(query.get('product_id', [''])[0], {}).get('active'):
+            return self.send_error(404)
+        body = (ROOT / 'public' / 'index.html').read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def dispatch(self, method):
+        if os.environ.get('VERCEL_ENV') == 'production':
+            return self.showcase(method)
         try:
             self.repo, self.auth = services()
         except SetupError as error:

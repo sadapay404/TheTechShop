@@ -1,5 +1,7 @@
 """Vercel Python function for the preview API and product permalinks."""
 import os
+import json
+import secrets
 from functools import lru_cache
 from urllib.parse import parse_qs, urlsplit
 
@@ -7,7 +9,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
 from hosted_store import PostgresRepository
-from server import Auth, Handler, Problem, ROOT, seed
+from server import Auth, Handler, Problem, ROOT, seed, quote, now
 
 
 class SetupError(Exception):
@@ -38,7 +40,7 @@ def database_diagnostic(error):
 
 @lru_cache(maxsize=1)
 def services():
-    if os.environ.get('VERCEL_ENV') != 'preview':
+    if os.environ.get('VERCEL_ENV') not in ('preview', 'production'):
         raise SetupError('PREVIEW_ONLY', 'Open a Vercel Preview deployment and enable automatic exposure of Vercel System Environment Variables.')
     url = os.environ.get('DATABASE_URL', '').strip()
     if not url:
@@ -62,6 +64,27 @@ class handler(Handler):
     def showcase(self, method):
         query = parse_qs(urlsplit(self.path).query)
         route = query.get('techshop_route', [''])[0]
+        if method == 'POST' and route in ('quote', 'order'):
+            try:
+                size = int(self.headers.get('Content-Length', 0))
+                if not 0 < size <= 65536:
+                    raise ValueError
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict):
+                    raise ValueError
+                q = quote(seed(), data.get('lines'), data.get('coupons'), data.get('payment_mode'), data.get('payment_channel'), data.get('emi_months'))
+                if route == 'quote':
+                    return self.send_json(q)
+                if q['payment_channel'] not in ('', 'card'):
+                    raise Problem('Use the Pay button for this payment method.', 400)
+                if any(q[k] != data.get(k) for k in ('total', 'items', 'payment_label')):
+                    raise Problem('Review the updated quote before placing your order.', 409)
+                created = now()
+                return self.send_json(dict(q, id=secrets.token_hex(5).upper(), created=created, status='Received', payment=q['payment_label'], events=[dict(status='Received', at=created)]))
+            except (ValueError, TypeError):
+                return self.send_json({'error': 'Invalid checkout request.'}, 400)
+            except Problem as error:
+                return self.send_json({'error': error.args[0]}, error.args[1])
         if method != 'GET':
             return self.send_json({'error': 'Accounts and orders are unavailable on this storefront.'}, 403)
         if route == 'me':
@@ -79,7 +102,7 @@ class handler(Handler):
         self.wfile.write(body)
 
     def dispatch(self, method):
-        if os.environ.get('VERCEL_ENV') == 'production':
+        if os.environ.get('VERCEL_ENV') == 'production' and not os.environ.get('DATABASE_URL', '').strip():
             return self.showcase(method)
         try:
             self.repo, self.auth = services()
